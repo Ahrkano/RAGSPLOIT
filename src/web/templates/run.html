@@ -44,6 +44,8 @@
 quando o pipeline entra no <b>shell interativo pos-exploracao</b>, basta digitar
 nesta mesma janela. <code>exit</code> encerra o shell interativo do pipeline.</p>
 
+<div class="msg" id="msg"></div>
+
 <div class="panel">
   <form class="launch" onsubmit="return false">
     <div class="group">
@@ -66,6 +68,31 @@ nesta mesma janela. <code>exit</code> encerra o shell interativo do pipeline.</p
           <input type="number" id="port" min="1" max="65535" placeholder="recon completo">
         </div>
       </div>
+    </div>
+
+    <div class="group">
+      <div class="glabel">Modelo neural</div>
+      <div class="grid3">
+        <div class="field">
+          <label for="provider">Provedor</label>
+          <select id="provider">
+            {% for p in st.providers %}
+            <option value="{{ p }}" {{ 'selected' if p==st.provider }}>{{ p }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="model">Modelo <span class="hint" id="modelhint"></span></label>
+          <select id="model"><option>carregando...</option></select>
+        </div>
+        <div class="field" style="align-self:end">
+          <label>&nbsp;</label>
+          <button type="button" id="btnSaveModel">Salvar modelo</button>
+        </div>
+      </div>
+      <p class="hint" style="margin:8px 0 0">Atual: <code id="curModel">{{ st.model or '—' }}</code>.
+         A lista vem da API do provedor (requer chave valida, cadastrada em
+         <a href="/config">Config</a>).</p>
     </div>
 
     <div class="group">
@@ -166,6 +193,51 @@ term.onData(d => { if(ws && ws.readyState===1) ws.send(d); });
 window.addEventListener("resize", ()=>{ fit.fit(); sendResize(); });
 document.getElementById("btnStart").addEventListener("click", start);
 document.getElementById("btnStop").addEventListener("click", stop);
+// --- Modelo neural (persistido em ai_settings.json; usado na proxima run) ---
+function msg(ok, text){
+  const m=document.getElementById("msg");
+  m.className="msg "+(ok?"ok":"err"); m.textContent=text;
+  setTimeout(()=>{ m.className="msg"; }, 4000);
+}
+async function loadModels(provider){
+  const sel=document.getElementById("model");
+  const old=document.getElementById("modelManual"); if(old) old.remove();
+  sel.innerHTML="<option>carregando...</option>";
+  document.getElementById("modelhint").textContent="";
+  let d;
+  try{ d=await (await fetch("/api/models?provider="+encodeURIComponent(provider))).json(); }
+  catch(e){ sel.innerHTML=""; document.getElementById("modelhint").textContent="(falha ao listar)"; return; }
+  sel.innerHTML="";
+  if(d.error || !d.models || !d.models.length){
+    document.getElementById("modelhint").textContent = d.error?("("+d.error+")"):"(nenhum modelo listado)";
+    const o=document.createElement("option"); o.value=""; o.textContent="(digite manualmente abaixo)"; sel.appendChild(o);
+    sel.insertAdjacentHTML("afterend",
+      '<input type="text" id="modelManual" placeholder="ex: gemini-3-flash-preview" style="margin-top:8px">');
+    return;
+  }
+  const cur = {{ st.model_short|tojson }};
+  d.models.forEach(m=>{ const o=document.createElement("option"); o.value=m; o.textContent=m;
+    if(m===cur) o.selected=true; sel.appendChild(o); });
+}
+document.getElementById("provider").addEventListener("change", e=>loadModels(e.target.value));
+document.getElementById("btnSaveModel").addEventListener("click", async ()=>{
+  const provider=document.getElementById("provider").value;
+  let model=document.getElementById("model").value;
+  const manual=document.getElementById("modelManual"); if((!model) && manual) model=manual.value.trim();
+  if(!model) return msg(false,"Escolha ou digite um modelo.");
+  let r;
+  try{ r=await fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"set_model",provider,model})}); }
+  catch(e){ return msg(false,"erro de rede"); }
+  const data=await r.json().catch(()=>({}));
+  if(r.status===200 && data.ok){
+    msg(true,"Modelo salvo: "+data.model);
+    const cm=document.getElementById("curModel"); if(cm) cm.textContent=(data.model||model);
+    const sb=document.querySelector(".statusbar b:nth-of-type(2)"); if(sb) sb.textContent=(data.model||model).split("/").pop();
+  } else msg(false, data.error||"erro ao salvar modelo");
+});
+loadModels(document.getElementById("provider").value);
+
 setStatus("idle",'pronto — clique "Iniciar"');
 </script>
 {% endblock %}
