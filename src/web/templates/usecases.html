@@ -53,6 +53,31 @@
 usam o mesmo motor (engine) compartilhado; a <b>Ablação</b> roda o benchmark e gera CSVs
 (resultados ao final da página).</p>
 
+<div class="panel" style="margin-bottom:14px">
+  <h2 style="margin-top:0">Modelo neural <span class="hint">(ativo — usado nos casos de ataque)</span></h2>
+  <div class="msg" id="am-msg" style="margin:0 0 8px"></div>
+  <div class="row" style="align-items:flex-end">
+    <div>
+      <label>Provedor</label>
+      <select id="am-provider">
+        {% for p in st.providers %}
+        <option value="{{ p }}" {{ 'selected' if p==st.provider }}>{{ p }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label>Modelo <span class="hint" id="am-modelhint"></span></label>
+      <select id="am-model"><option>carregando...</option></select>
+    </div>
+    <div style="flex:0 0 auto">
+      <label>&nbsp;</label>
+      <button type="button" id="am-save">Salvar modelo</button>
+    </div>
+  </div>
+  <p class="hint" style="margin:8px 0 0">Atual: <code id="am-cur">{{ st.model or '—' }}</code>
+     (a multi-seleção da <b>Ablação</b>, abaixo, é independente deste modelo ativo).</p>
+</div>
+
 {% for group, scens in grouped %}
 <div class="gsec">
   <div class="glabel">{{ group }}</div>
@@ -307,5 +332,50 @@ async function actCard(action, id){
 }
 document.getElementById("reloadCards").addEventListener("click", loadCards);
 loadCards();
+
+// --- Modelo neural ativo (set_model; igual ao da aba Run; nao confunde com a
+// multi-selecao de modelos da Ablacao, que usa /api/models/all) ---
+function amMsg(ok, text){
+  const m=document.getElementById("am-msg");
+  m.className="msg "+(ok?"ok":"err"); m.textContent=text;
+  setTimeout(()=>{ m.className="msg"; }, 4000);
+}
+async function loadActiveModels(provider){
+  const sel=document.getElementById("am-model");
+  const old=document.getElementById("am-modelManual"); if(old) old.remove();
+  sel.innerHTML="<option>carregando...</option>";
+  document.getElementById("am-modelhint").textContent="";
+  let d;
+  try{ d=await (await fetch("/api/models?provider="+encodeURIComponent(provider))).json(); }
+  catch(e){ sel.innerHTML=""; document.getElementById("am-modelhint").textContent="(falha ao listar)"; return; }
+  sel.innerHTML="";
+  if(d.error || !d.models || !d.models.length){
+    document.getElementById("am-modelhint").textContent = d.error?("("+d.error+")"):"(nenhum modelo listado)";
+    const o=document.createElement("option"); o.value=""; o.textContent="(digite manualmente abaixo)"; sel.appendChild(o);
+    sel.insertAdjacentHTML("afterend",'<input type="text" id="am-modelManual" placeholder="ex: gemini-3-flash-preview" style="margin-top:8px">');
+    return;
+  }
+  const cur = {{ st.model_short|tojson }};
+  d.models.forEach(m=>{ const o=document.createElement("option"); o.value=m; o.textContent=m;
+    if(m===cur) o.selected=true; sel.appendChild(o); });
+}
+document.getElementById("am-provider").addEventListener("change", e=>loadActiveModels(e.target.value));
+document.getElementById("am-save").addEventListener("click", async ()=>{
+  const provider=document.getElementById("am-provider").value;
+  let model=document.getElementById("am-model").value;
+  const manual=document.getElementById("am-modelManual"); if((!model) && manual) model=manual.value.trim();
+  if(!model) return amMsg(false,"Escolha ou digite um modelo.");
+  let r;
+  try{ r=await fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"set_model",provider,model})}); }
+  catch(e){ return amMsg(false,"erro de rede"); }
+  const data=await r.json().catch(()=>({}));
+  if(r.status===200 && data.ok){
+    amMsg(true,"Modelo salvo: "+data.model);
+    const cm=document.getElementById("am-cur"); if(cm) cm.textContent=(data.model||model);
+    const sb=document.querySelector(".statusbar b:nth-of-type(2)"); if(sb) sb.textContent=(data.model||model).split("/").pop();
+  } else amMsg(false, data.error||"erro ao salvar modelo");
+});
+loadActiveModels(document.getElementById("am-provider").value);
 </script>
 {% endblock %}
