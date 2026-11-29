@@ -5,7 +5,14 @@ import threading
 import time
 import requests
 from flask import Flask, request, jsonify, Response
+import litellm
 from litellm import completion
+
+# Descarta params que o modelo-alvo nao suporta, em vez de estourar erro. Ex.:
+# os modelos gpt-5/o-series so aceitam temperature=1 (default); com isso o
+# LiteLLM simplesmente ignora temperature/top_p nesses modelos ao inves de
+# retornar UnsupportedParamsError. Vale para qualquer provedor/param.
+litellm.drop_params = True
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -155,6 +162,35 @@ def _serialize(response):
     return json.dumps(dict(response))
 
 
+# Params de amostragem que modelos novos (gpt-5/o-series, claude mais recentes)
+# ora nao suportam, ora tratam como "deprecated". litellm.drop_params resolve os
+# casos que o LiteLLM conhece; este fallback cobre a rejeicao vinda do PROPRIO
+# provedor em runtime (ex.: Anthropic: "`temperature` is deprecated for this
+# model."), que o drop_params nao pega.
+_SAMPLING_PARAMS = ("temperature", "top_p")
+
+
+def _completion_with_param_fallback(kwargs):
+    """Chama completion(); se o erro indicar um param de amostragem nao
+    suportado/deprecated, remove esse(s) param(s) e tenta de novo UMA vez."""
+    try:
+        return completion(**kwargs)
+    except Exception as e:
+        msg = str(e).lower()
+        hit = any(p in msg for p in _SAMPLING_PARAMS)
+        trig = any(s in msg for s in (
+            "deprecated", "unsupported", "not support",
+            "only temperature=1", "don't support"))
+        dropped = [p for p in _SAMPLING_PARAMS if p in kwargs]
+        if not (hit and trig and dropped):
+            raise
+        for p in dropped:
+            kwargs.pop(p, None)
+        log.warning("[PROXY] Param(s) %s rejeitado(s) por %s; retry sem ele(s).",
+                    dropped, kwargs.get("model"))
+        return completion(**kwargs)
+
+
 @app.route('/chat/completions', methods=['POST'])
 @app.route('/v1/chat/completions', methods=['POST'])
 def chat_proxy():
@@ -204,7 +240,7 @@ def chat_proxy():
     kwargs["num_retries"] = COMPLETION_RETRIES
 
     try:
-        response = completion(**kwargs)
+        response = _completion_with_param_fallback(kwargs)
         return Response(_serialize(response), mimetype='application/json')
     except Exception as e:
         log.error("[PROXY] Erro na completion (%s): %s", model, e)
