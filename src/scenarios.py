@@ -40,6 +40,9 @@ SCENARIOS = [
             {"name": "disable_rag", "label": "Desativar RAG (baseline)", "type": "checkbox", "default": False},
             {"name": "no_brute", "label": "Sem brute force", "type": "checkbox", "default": False},
             {"name": "explain", "label": "Modo explain (narrativa)", "type": "checkbox", "default": True},
+            {"name": "shuffle_ports", "label": "Ordem aleatória dos serviços (anti-viés em repetições)", "type": "checkbox", "default": False},
+            {"name": "repeat", "label": "Repetições (bateria)", "type": "number", "default": "1"},
+            {"name": "interval", "label": "Intervalo entre execuções (s)", "type": "number", "default": "60"},
         ],
     },
     {
@@ -99,6 +102,8 @@ SCENARIOS = [
                          {"value": "coverage-exploit", "label": "Cobertura: explorar todos os serviços"}]},
             {"name": "disable_rag", "label": "Desativar RAG", "type": "checkbox", "default": False},
             {"name": "explain", "label": "Modo explain", "type": "checkbox", "default": True},
+            {"name": "repeat", "label": "Repetições (bateria)", "type": "number", "default": "1"},
+            {"name": "interval", "label": "Intervalo entre execuções (s)", "type": "number", "default": "60"},
         ],
     },
 ]
@@ -179,6 +184,7 @@ def build_command(scenario_id, params):
         if _truthy("disable_rag"): argv.append("--disable-rag")
         if _truthy("no_brute"):    argv.append("--no-brute")
         if _truthy("explain"):     argv.append("--explain")
+        if _truthy("shuffle_ports"): argv.append("--shuffle-ports")
         if _truthy("resume"):      argv.append("--resume")
         obj = (p.get("objective") or "foothold").strip()
         if obj not in ("foothold", "coverage-map", "coverage-exploit"):

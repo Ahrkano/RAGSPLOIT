@@ -51,12 +51,17 @@ os.makedirs(LOOT_DIR, exist_ok=True)
 
 class AttackEngine(PipelineBase):
     def __init__(self, attacker_ip, use_rag=True, allow_brute=True,
-                 resume=False, explain=False, objective="foothold"):
+                 resume=False, explain=False, objective="foothold",
+                 shuffle_ports=False):
         self.attacker_ip = attacker_ip
         self.use_rag = use_rag
         self.allow_brute = allow_brute
         self.resume = resume
         self.explain = explain
+        # Anti-vies: embaralha a ordem dos servicos na fila de ataque. No
+        # foothold (para no 1o acesso), ordem fixa faz o shell cair sempre no
+        # mesmo servico; aleatoria distribui o "1o shell" entre repeticoes.
+        self.shuffle_ports = shuffle_ports
         # OBJETIVO da run autonoma (sem escolha manual de porta):
         #   foothold         - MODO 1 (default): para no PRIMEIRO acesso.
         #   coverage_map     - MODO 2a: varre TODOS os servicos e mapeia as CVEs
@@ -81,6 +86,8 @@ class AttackEngine(PipelineBase):
                     "coverage_map": "COBERTURA/MAPA DE CVEs (todos os servicos, sem exploit)",
                     "coverage_exploit": "COBERTURA/EXPLOIT (explora todos os servicos)"}
         print(f"[*] Objetivo: {_obj_txt.get(self.objective, self.objective)}")
+        if self.shuffle_ports:
+            print("[*] Ordem dos servicos: ALEATORIA (anti-vies em repeticoes)")
 
         self.setup_api_key()
 
@@ -946,6 +953,11 @@ Return JSON ONLY:
                       f"({self.state.port(pp)['status']}); pulando.{C_RESET}")
                 continue
             attack_queue.append((pp, bb, "", []))
+        if self.shuffle_ports and len(attack_queue) > 1:
+            import random
+            random.shuffle(attack_queue)
+            print(f"{C_YELLOW}[*] Ordem dos servicos embaralhada (anti-vies): "
+                  f"{[q[0] for q in attack_queue]}{C_RESET}")
         MAX_STRATS = 3  # tentativas de estrategia por porta
         while attack_queue:
             port, banner, fail_note, tried = attack_queue.pop(0)

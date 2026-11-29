@@ -1082,9 +1082,46 @@ def ws_usecase(ws):
         ws.send(f"\r\n[ERRO] cenario invalido: {e}\r\n")
         return
     argv = [sys.executable, os.path.join(SRC, cmd["script_file"])] + cmd["argv"]
-    banner = (f"\r\n\033[92m>>> CASO DE USO :: {cmd['label']}\033[0m\r\n"
-              f"\033[90m{cmd['script_file']} {' '.join(cmd['argv'])}\033[0m\r\n")
-    _pty_ws_loop(ws, argv, banner)
+    base_banner = (f"\r\n\033[92m>>> CASO DE USO :: {cmd['label']}\033[0m\r\n"
+                   f"\033[90m{cmd['script_file']} {' '.join(cmd['argv'])}\033[0m\r\n")
+    # Bateria (orquestracao; NAO vai no argv do pipeline): roda N vezes com um
+    # intervalo entre execucoes, para coletar estatisticas sem estourar a cota
+    # de requisicoes/min. Cada execucao gera seu proprio relatorio/runstats.
+    try:
+        repeat = max(1, min(50, int(params.get("repeat") or 1)))
+    except (TypeError, ValueError):
+        repeat = 1
+    try:
+        interval = max(0, min(3600, int(params.get("interval") or 0)))
+    except (TypeError, ValueError):
+        interval = 0
+    if repeat <= 1:
+        _pty_ws_loop(ws, argv, base_banner)
+        return
+    import time as _time
+    try:
+        ws.send(f"\r\n\033[96m>>> BATERIA: {repeat} execucoes, intervalo {interval}s "
+                f"entre elas (cada uma gera seu proprio relatorio).\033[0m\r\n")
+    except Exception:
+        return
+    for i in range(1, repeat + 1):
+        _pty_ws_loop(ws, argv, base_banner + f"\033[96m>>> Execucao {i}/{repeat}\033[0m\r\n")
+        if i < repeat and interval > 0:
+            try:
+                left = interval
+                while left > 0:
+                    ws.send(f"\r\033[90m[bateria] proxima execucao ({i+1}/{repeat}) "
+                            f"em {left:>4}s... \033[0m")
+                    step = min(5, left)
+                    _time.sleep(step)
+                    left -= step
+                ws.send("\r\n")
+            except Exception:
+                return  # WS caiu durante o intervalo -> encerra a bateria
+    try:
+        ws.send(f"\r\n\033[92m>>> BATERIA CONCLUIDA: {repeat} execucoes.\033[0m\r\n")
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
