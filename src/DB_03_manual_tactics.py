@@ -232,6 +232,38 @@ def main():
     ))
 
     cards.append(format_tactical_card(
+        name="poc_runner",
+        keywords="searchsploit exploit-db poc runner cve standalone exploit no metasploit module edb-id python ruby perl gcc run adapt proof thousands of cves scale",
+        description="TIER C: find, read and RUN an Exploit-DB PoC for a product/version/CVE.",
+        instructions="""
+        When Metasploit has NO working module (compat wall, "not vulnerable", or no
+        module at all), use the Exploit-DB corpus: it covers thousands of CVEs the
+        MSF module set does not and scales automatically (searchsploit is a local,
+        updatable mirror). This is the primary way to hit old/niche services and
+        very recent CVEs without a hand-written recipe.
+        WORKFLOW (on the attacker shell, inside the current working dir):
+          1. FIND: searchsploit <product> <version>  (e.g. 'searchsploit ProFTPD 1.3.5').
+             Prefer type remote/dos/local over webapps. If a CVE is known for this
+             version, search it directly: searchsploit CVE-YYYY-NNNN.
+          2. COPY: searchsploit -m <EDB-ID>  -> writes <EDB-ID>.<ext> into the cwd.
+          3. READ FIRST: head -40 <file>. PoCs document their usage, required args
+             (RHOST/RPORT/LHOST, URL, target offset) and language. NEVER run blind.
+          4. RUN with the right interpreter, pointed at the real target:
+               .py -> python3 f.py <args>     .rb -> ruby f.rb <args>
+               .pl -> perl f.pl <args>        .sh -> bash f.sh <args>
+               .c  -> gcc f.c -o x && ./x <args>
+             Set the target host/port and LHOST=<attacker> if it needs a callback;
+             for a reverse shell start 'nc -lvnp <port>' first.
+          5. ADAPT on error: read the traceback and FIX the command (wrong arg
+             order, python2 print(), a missing header). Do NOT install packages.
+             If a PoC is simply dead, try the NEXT candidate or a different CVE.
+          6. CONFIRM: success is PROOF in the output (a shell, uid=, dumped
+             data/file contents, a written artifact). A printed version/banner is
+             NOT proof. Set success_check to that exact proof substring.
+        """
+    ))
+
+    cards.append(format_tactical_card(
         name="encoder_failure_and_badchars",
         keywords="all encoders failed to encode badchars payload incompatible switch module php base64",
         description="What to do when Metasploit says 'All encoders failed to encode'.",
