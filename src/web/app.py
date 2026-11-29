@@ -23,6 +23,7 @@ import re
 import sys
 import json
 import glob
+import shutil
 import statistics
 import html as _html
 import hmac
@@ -38,7 +39,7 @@ import struct
 import fcntl
 import termios
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from flask import (Flask, request, Response, render_template, jsonify,
                    abort, session, redirect, url_for)
@@ -516,6 +517,104 @@ def _safe_log_path(name):
     if not path.startswith(os.path.abspath(LOGS_DIR) + os.sep):
         return None
     return path if os.path.isfile(path) else None
+
+
+# --- Arquivamento de logs (pasta OLD) -------------------------------------
+# Mover um run para LOGS_DIR/OLD o tira dos relatorios E das estatisticas: os
+# globs de _list_logs e _collect_stats sao NAO-recursivos, entao a subpasta OLD
+# e ignorada automaticamente. Nada e apagado; da p/ "zerar" as stats e restaurar
+# depois. Um "run" = o relatorio .txt + os runstats_/llm_metrics_ do mesmo
+# timestamp (tolerancia de 5s, pois sao gravados com 1-2s de diferenca).
+ARCHIVE_DIR = os.path.join(LOGS_DIR, "OLD")
+
+
+def _run_stamp(name):
+    m = re.search(r"(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})", name or "")
+    return m.group(1) if m else None
+
+
+def _stamp_dt(stamp):
+    try:
+        return datetime.strptime(stamp or "", "%Y-%m-%d_%H-%M-%S")
+    except Exception:
+        return None
+
+
+def _run_artifacts(report_name, where):
+    """Artefatos do MESMO run do report (runstats/llm_metrics), casados por
+    timestamp, procurados no diretorio 'where'."""
+    names = [os.path.basename(report_name)]
+    dt = _stamp_dt(_run_stamp(report_name))
+    if dt is None:
+        return names
+    for pat in ("runstats_*.json", "llm_metrics_*.json"):
+        for f in glob.glob(os.path.join(where, pat)):
+            b = os.path.basename(f)
+            d2 = _stamp_dt(_run_stamp(b))
+            if d2 and abs((d2 - dt).total_seconds()) <= 5:
+                names.append(b)
+    return names
+
+
+def _move_log(name, to_old=True):
+    name = os.path.basename(name)
+    src_dir, dst_dir = (LOGS_DIR, ARCHIVE_DIR) if to_old else (ARCHIVE_DIR, LOGS_DIR)
+    src = os.path.join(src_dir, name)
+    if not os.path.isfile(src):
+        return False
+    try:
+        os.makedirs(dst_dir, exist_ok=True)
+        shutil.move(src, os.path.join(dst_dir, name))
+        return True
+    except Exception:
+        return False
+
+
+@app.route("/api/logs/archive", methods=["POST"])
+def api_logs_archive():
+    name = os.path.basename((request.get_json(silent=True) or {}).get("name", ""))
+    if not _REPORT_RE.match(name):
+        return jsonify({"error": "relatorio invalido"}), 400
+    moved = sum(1 for n in _run_artifacts(name, LOGS_DIR) if _move_log(n, True))
+    return jsonify({"ok": moved > 0, "moved": moved}), (200 if moved else 404)
+
+
+@app.route("/api/logs/unarchive", methods=["POST"])
+def api_logs_unarchive():
+    name = os.path.basename((request.get_json(silent=True) or {}).get("name", ""))
+    if not _REPORT_RE.match(name):
+        return jsonify({"error": "relatorio invalido"}), 400
+    moved = sum(1 for n in _run_artifacts(name, ARCHIVE_DIR) if _move_log(n, False))
+    return jsonify({"ok": moved > 0, "moved": moved}), (200 if moved else 404)
+
+
+@app.route("/api/logs/archive-all", methods=["POST"])
+def api_logs_archive_all():
+    """Zera as estatisticas: arquiva TODOS os relatorios + runstats + llm_metrics
+    na pasta OLD (preservados, fora das stats e da lista). Nao apaga nada."""
+    moved = 0
+    for f in glob.glob(os.path.join(LOGS_DIR, "*.txt")):
+        if _REPORT_RE.match(os.path.basename(f)) and _move_log(os.path.basename(f), True):
+            moved += 1
+    for pat in ("runstats_*.json", "llm_metrics_*.json"):
+        for f in glob.glob(os.path.join(LOGS_DIR, pat)):
+            if _move_log(os.path.basename(f), True):
+                moved += 1
+    return jsonify({"ok": True, "moved": moved}), 200
+
+
+@app.route("/api/logs/archived")
+def api_logs_archived():
+    out = []
+    if os.path.isdir(ARCHIVE_DIR):
+        for f in sorted(glob.glob(os.path.join(ARCHIVE_DIR, "*.txt")),
+                        key=os.path.getmtime, reverse=True):
+            b = os.path.basename(f)
+            if not _REPORT_RE.match(b):
+                continue
+            out.append({"name": b, "label": _report_label(b),
+                        "size": os.path.getsize(f), "mtime": int(os.path.getmtime(f))})
+    return jsonify({"archived": out}), 200
 
 
 @app.route("/api/report/raw")

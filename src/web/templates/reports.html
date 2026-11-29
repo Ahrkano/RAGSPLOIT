@@ -93,9 +93,15 @@
 
 <div class="panel">
   <h2>Logs de execucao ({{ logs|length }})</h2>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 10px">
+    <button class="ghost danger" id="btnArchiveAll"
+      title="Move todos os logs atuais para a pasta OLD (preservados) e zera as estatisticas">
+      Arquivar tudo (zerar estatisticas)</button>
+    <button class="ghost" id="btnShowArchived">Ver arquivados</button>
+  </div>
   {% if logs %}
   <p class="hint">Clique num relatorio para abri-lo numa janela central
-    (copiar, abrir como HTML ou baixar .txt).</p>
+    (copiar, abrir como HTML, baixar .txt ou arquivar).</p>
   <div class="report-grid">
     {% for l in logs %}
       <button data-name="{{ l.name }}" onclick="openReport(this)">
@@ -105,8 +111,16 @@
     {% endfor %}
   </div>
   {% else %}
-  <p class="hint">Nenhum relatorio ainda. Rode um ataque em <a href="/run">Run</a>.</p>
+  <p class="hint">Nenhum relatorio ativo. Rode um ataque em <a href="/run">Run</a>,
+     ou veja os <b>arquivados</b> abaixo.</p>
   {% endif %}
+
+  <div id="archivedWrap" style="display:none">
+    <h2 style="margin-top:18px">Arquivados <span class="hint" id="archivedCount"></span></h2>
+    <p class="hint">Logs na pasta <code>OLD</code> — preservados e <b>fora das estatisticas</b>.
+       Clique num item para <b>restaurar</b> (volta a contar nas stats).</p>
+    <div class="report-grid" id="archivedGrid"><p class="hint">carregando...</p></div>
+  </div>
 </div>
 
 <!-- Modal central de visualizacao -->
@@ -122,6 +136,8 @@
       <button class="ghost" id="btnHtml">Abrir como HTML</button>
       <button class="ghost" id="btnHtmlDl">Baixar HTML</button>
       <button class="ghost" id="btnDownload">Baixar .txt</button>
+      <button class="ghost danger" id="btnArchive"
+        title="Move este relatorio (e seus dados de estatistica) para OLD">Arquivar</button>
       <button onclick="closeReport()">Fechar</button>
     </div>
   </div>
@@ -275,6 +291,62 @@ function mkBar(id,title,labels,data,colors){
       scales:{x:{ticks:{color:"#8a8a8a"},grid:{color:"#222"}},
               y:{beginAtZero:true,ticks:{color:"#8a8a8a"},grid:{color:"#222"}}}}});
 }
+// --- Arquivamento de logs (pasta OLD) ---
+async function postJSON(url, body){
+  return fetch(url, {method:"POST",
+    headers: body ? {"Content-Type":"application/json"} : {},
+    body: body ? JSON.stringify(body) : undefined});
+}
+$("#btnArchiveAll").addEventListener("click", async ()=>{
+  if(!confirm("Arquivar TODOS os logs e ZERAR as estatisticas?\n\n"+
+    "Os arquivos vao para a pasta OLD (NAO sao apagados) e podem ser restaurados depois.")) return;
+  try{
+    const r = await postJSON("/api/logs/archive-all");
+    const d = await r.json().catch(()=>({}));
+    if(r.ok){ flash(true, (d.moved||0)+" arquivo(s) arquivado(s); estatisticas zeradas.");
+      setTimeout(()=>location.reload(), 900); }
+    else flash(false, "falha ao arquivar.");
+  }catch(e){ flash(false, "erro ao arquivar."); }
+});
+$("#btnArchive").addEventListener("click", async ()=>{
+  if(!currentName) return;
+  try{
+    const r = await postJSON("/api/logs/archive", {name: currentName});
+    if(r.ok){ flash(true, "relatorio arquivado."); closeReport(); setTimeout(()=>location.reload(), 650); }
+    else flash(false, "falha ao arquivar.");
+  }catch(e){ flash(false, "erro ao arquivar."); }
+});
+let archivedShown = false;
+$("#btnShowArchived").addEventListener("click", ()=>{
+  archivedShown = !archivedShown;
+  $("#archivedWrap").style.display = archivedShown ? "block" : "none";
+  $("#btnShowArchived").textContent = archivedShown ? "Ocultar arquivados" : "Ver arquivados";
+  if(archivedShown) loadArchived();
+});
+async function loadArchived(){
+  const g = $("#archivedGrid"); g.innerHTML = '<p class="hint">carregando...</p>';
+  let d;
+  try{ d = await (await fetch("/api/logs/archived")).json(); }
+  catch(e){ g.innerHTML = '<p class="hint">falha ao carregar</p>'; return; }
+  const arr = d.archived || [];
+  $("#archivedCount").textContent = "(" + arr.length + ")";
+  if(!arr.length){ g.innerHTML = '<p class="hint">nenhum log arquivado.</p>'; return; }
+  g.innerHTML = "";
+  arr.forEach(l=>{
+    const b = document.createElement("button");
+    b.innerHTML = `<span class="rname">${l.label}</span>`
+                + `<span class="rmeta">${l.size} B — clique p/ restaurar</span>`;
+    b.addEventListener("click", async ()=>{
+      try{
+        const r = await postJSON("/api/logs/unarchive", {name: l.name});
+        if(r.ok){ flash(true, "restaurado."); setTimeout(()=>location.reload(), 650); }
+        else flash(false, "falha ao restaurar.");
+      }catch(e){ flash(false, "erro ao restaurar."); }
+    });
+    g.appendChild(b);
+  });
+}
+
 loadStats();
 </script>
 {% endblock %}
