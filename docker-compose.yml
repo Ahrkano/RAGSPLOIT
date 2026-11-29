@@ -97,6 +97,9 @@ services:
     volumes:
       - ./llm_proxy:/app
       - ./config:/app/config
+      # Monta o .env para o endpoint /admin/reload-keys poder reler as chaves em
+      # runtime (o env_file so e aplicado na criacao do container).
+      - ./.env:/app/.env
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=3)"]
       interval: 30s

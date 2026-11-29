@@ -26,6 +26,17 @@
       <button id="btnSaveKey">Salvar chave</button>
     </div>
   </div>
+  <p class="hint" style="margin-top:10px">Ao <b>adicionar ou trocar</b> uma chave,
+  clique em <b>Recarregar no proxy</b> para que o <code>llm_proxy</code> releia o
+  <code>.env</code> em tempo real — sem recriar containers. (O proxy só lê o
+  <code>env_file</code> na criação do container, então chaves novas não valem até
+  recarregar.)</p>
+  <div class="row">
+    <div style="flex:0 0 auto">
+      <button id="btnReloadProxy" class="ghost">Recarregar no proxy</button>
+    </div>
+    <div id="proxyKeys" class="hint" style="align-self:center"></div>
+  </div>
 </div>
 
 <div class="panel">
@@ -88,6 +99,20 @@ $("#btnSaveKey").addEventListener("click", async ()=>{
   const {status,data}=await post({action:"set_key",provider,api_key});
   if(status===200 && data.ok){ flash(true,"Chave salva no .env. (selecao de modelo esta na aba Run)"); $("#apiKey").value=""; }
   else flash(false, data.error||"erro ao salvar chave");
+});
+$("#btnReloadProxy").addEventListener("click", async ()=>{
+  const btn = $("#btnReloadProxy"); btn.disabled = true;
+  try{
+    const r = await fetch("/api/proxy/reload-keys", {method:"POST"});
+    const d = await r.json();
+    if(r.ok && d.ok){
+      const k = d.keys || {};
+      $("#proxyKeys").innerHTML = Object.keys(k)
+        .map(p => `${p}: <b>${k[p] ? "OK" : "ausente"}</b>`).join(" &nbsp;·&nbsp; ");
+      flash(true, "Proxy recarregou as chaves do .env.");
+    } else flash(false, d.error || "erro ao recarregar o proxy");
+  }catch(e){ flash(false, "falha de rede: " + e); }
+  finally{ btn.disabled = false; }
 });
 $("#btnSaveTarget").addEventListener("click", async ()=>{
   const target=$("#target").value.trim();

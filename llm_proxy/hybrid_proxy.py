@@ -38,6 +38,11 @@ PROVIDER_ENV = {
     "anthropic": "ANTHROPIC_API_KEY",
 }
 
+# Caminho do .env montado no container (mesmo arquivo lido pelo env_file no
+# boot). O endpoint /admin/reload-keys re-le este arquivo em runtime, para que
+# chaves adicionadas ao .env passem a valer SEM recriar o container.
+ENV_FILE = os.getenv("ENV_FILE", "/app/.env")
+
 # Default por provedor quando o request nao especifica modelo.
 PROVIDER_DEFAULT_MODEL = {
     "google": "gemini/gemini-3-flash-preview",
@@ -51,6 +56,60 @@ PASSTHROUGH_PARAMS = {
     "presence_penalty", "frequency_penalty", "logit_bias",
     "response_format", "seed", "tools", "tool_choice", "user",
 }
+
+
+def _parse_env_file(path):
+    """Le um .env simples (KEY=VALUE por linha) -> dict. Ignora comentarios e
+    linhas em branco; remove aspas em volta do valor. Nao expande variaveis."""
+    out = {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                if line.lower().startswith("export "):
+                    line = line[7:].lstrip()
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+                    v = v[1:-1]
+                if k:
+                    out[k] = v
+    except FileNotFoundError:
+        log.warning("[RELOAD] .env nao encontrado em %s", path)
+    except Exception as e:
+        log.error("[RELOAD] falha ao ler %s: %s", path, e)
+    return out
+
+
+def reload_provider_keys():
+    """Re-le o .env e sincroniza os.environ com as chaves de API dos provedores.
+    O proxy ja le as chaves por request (os.getenv), entao isso passa a valer de
+    imediato, sem recriar o container. Retorna o status por provedor."""
+    parsed = _parse_env_file(ENV_FILE)
+    status = {}
+    for prov, var in PROVIDER_ENV.items():
+        val = (parsed.get(var) or "").strip()
+        if val:
+            os.environ[var] = val
+        else:
+            # Chave removida do .env -> remove tambem do ambiente (autoritativo).
+            os.environ.pop(var, None)
+        status[prov] = bool(os.getenv(var))
+    log.info("[RELOAD] chaves recarregadas do .env: %s",
+             {p: ("OK" if ok else "AUSENTE") for p, ok in status.items()})
+    return status
+
+
+@app.route('/admin/reload-keys', methods=['POST'])
+def reload_keys():
+    """Recarrega as chaves de API a partir do .env montado (sem recriar o
+    container). Nao recebe segredos no corpo: apenas re-le o arquivo local, o
+    que o torna seguro mesmo na labnet compartilhada com o alvo."""
+    status = reload_provider_keys()
+    return jsonify({"ok": True, "keys": status}), 200
 
 
 def detect_provider(model):

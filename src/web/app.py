@@ -474,6 +474,28 @@ def api_config():
     return jsonify({"error": "acao desconhecida"}), 400
 
 
+@app.route("/api/proxy/reload-keys", methods=["POST"])
+def api_proxy_reload_keys():
+    """Pede ao llm_proxy que recarregue as chaves de API do .env, sem recriar o
+    container. Util depois de adicionar/trocar uma chave na aba Config: o proxy
+    le as chaves por request, mas o env_file so e lido na criacao do container."""
+    import urllib.request
+    import urllib.error
+    base = os.getenv("LAB_LLM_URL", "http://192.168.70.40:8080").rstrip("/")
+    url = base + "/admin/reload-keys"
+    try:
+        req = urllib.request.Request(
+            url, data=b"{}", method="POST",
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = json.loads(r.read().decode("utf-8", "replace"))
+        return jsonify(data), 200
+    except urllib.error.URLError as e:
+        return jsonify({"error": f"proxy inacessivel ({url}): {e.reason}"}), 502
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 # --- API: relatorios ---
 # Relatorio de execucao: <IP_com_underscores>_<AAAA-MM-DD>_<HH-MM-SS>.txt
 # (ex.: 192_168_70_30_2026-11-24_13-08-28.txt). Filtra loot/arquivos avulsos.
