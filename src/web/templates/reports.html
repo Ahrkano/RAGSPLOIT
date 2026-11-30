@@ -98,9 +98,9 @@
       title="Baixa um .zip com todos os CSVs de benchmark (ativos e arquivados)">
       ⬇ Exportar benchmarks (.zip)</button>
     <button class="ghost" id="btnBenchImport"
-      title="Envia um .zip (ou .csv) de benchmark gerado em outro ambiente">
+      title="Envia um ou varios .zip/.csv de benchmark gerados em outro ambiente">
       ⬆ Importar benchmarks</button>
-    <input type="file" id="benchFile" accept=".zip,.csv" style="display:none">
+    <input type="file" id="benchFile" accept=".zip,.csv" multiple style="display:none">
   </div>
   <p class="hint">Media sobre <b>todas as runs</b> de cada modelo nos CSVs ativos
     (<code>benchmark_v2_&lt;servico&gt;_*.csv</code>; arquivados ficam de fora),
@@ -416,21 +416,27 @@ $("#btnBenchExport").addEventListener("click", ()=>{
 });
 $("#btnBenchImport").addEventListener("click", ()=> $("#benchFile").click());
 $("#benchFile").addEventListener("change", async (ev)=>{
-  const f = ev.target.files && ev.target.files[0];
-  if(!f) return;
-  const fd = new FormData(); fd.append("file", f);
-  flash(true, "importando "+f.name+"...");
+  const files = Array.from(ev.target.files || []);
+  if(!files.length) return;
+  const fd = new FormData();
+  files.forEach(f => fd.append("file", f));
+  flash(true, `importando ${files.length} arquivo(s)...`);
   let d;
   try{
     const r = await fetch("/api/ablation/import", {method:"POST", body: fd});
     d = await r.json();
     if(!r.ok || d.error){ flash(false, "falha ao importar: "+(d.error||r.status)); }
     else {
-      flash(true, `importados ${d.added} arquivo(s)`+(d.skipped?`, ${d.skipped} ignorado(s)`:"")+". Atualizando...");
+      let msg = `importados ${d.added} CSV(s)`
+        + (d.skipped?`, ${d.skipped} ignorado(s)`:"")
+        + ((d.errors && d.errors.length)?`, ${d.errors.length} com erro`:"")
+        + ". Atualizando...";
+      flash(true, msg);
+      if(d.errors && d.errors.length) console.warn("Import errors:", d.errors);
       loadAblation();
     }
   }catch(e){ flash(false, "erro ao importar."); }
-  ev.target.value = "";  // permite reenviar o mesmo arquivo
+  ev.target.value = "";  // permite reenviar os mesmos arquivos
 });
 
 loadStats();

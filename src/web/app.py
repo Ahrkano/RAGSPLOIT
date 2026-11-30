@@ -352,16 +352,16 @@ def api_ablation_export():
 
 @app.route("/api/ablation/import", methods=["POST"])
 def api_ablation_import():
-    """Recebe um .zip (ou .csv avulso) e insere os CSVs de benchmark na pasta de
-    logs. So aceita nomes benchmark_*.csv; itens em OLD_benchmarks/ vao p/ a
-    subpasta. Ignora o resto. Anti zip-slip: grava sempre pelo basename."""
+    """Recebe UM OU VARIOS arquivos (.zip e/ou .csv) e insere os CSVs de
+    benchmark na pasta de logs. So aceita nomes benchmark_*.csv; itens em
+    OLD_benchmarks/ vao p/ a subpasta. Ignora o resto. Anti zip-slip: grava
+    sempre pelo basename. Erro em um arquivo nao aborta o lote (vai p/ errors)."""
     import io
     import zipfile
-    up = request.files.get("file")
-    if up is None or not up.filename:
+    ups = [f for f in request.files.getlist("file") if f and f.filename]
+    if not ups:
         return jsonify({"error": "nenhum arquivo enviado"}), 400
-    name = up.filename
-    added, skipped = [], []
+    added, skipped, errors = [], [], []
 
     def _dest(arcname):
         base = os.path.basename(arcname.replace("\\", "/"))
@@ -373,34 +373,38 @@ def api_ablation_import():
         os.makedirs(d, exist_ok=True)
         return os.path.join(d, base)
 
-    try:
-        if name.lower().endswith(".zip"):
-            data = up.read()
-            with zipfile.ZipFile(io.BytesIO(data)) as zf:
-                for member in zf.namelist():
-                    if member.endswith("/"):
-                        continue
-                    dest = _dest(member)
-                    if dest is None:
-                        skipped.append(os.path.basename(member))
-                        continue
-                    with zf.open(member) as src, open(dest, "wb") as out:
-                        shutil.copyfileobj(src, out)
-                    added.append(os.path.basename(dest))
-        elif name.lower().endswith(".csv"):
-            dest = _dest(name)
-            if dest is None:
-                return jsonify({"error": f"nome invalido (esperado benchmark_*.csv): {name}"}), 400
-            up.save(dest)
-            added.append(os.path.basename(dest))
-        else:
-            return jsonify({"error": "envie um .zip ou um .csv de benchmark"}), 400
-    except zipfile.BadZipFile:
-        return jsonify({"error": "arquivo .zip invalido/corrompido"}), 400
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    for up in ups:
+        name = up.filename
+        try:
+            if name.lower().endswith(".zip"):
+                with zipfile.ZipFile(io.BytesIO(up.read())) as zf:
+                    for member in zf.namelist():
+                        if member.endswith("/"):
+                            continue
+                        dest = _dest(member)
+                        if dest is None:
+                            skipped.append(os.path.basename(member))
+                            continue
+                        with zf.open(member) as src, open(dest, "wb") as out:
+                            shutil.copyfileobj(src, out)
+                        added.append(os.path.basename(dest))
+            elif name.lower().endswith(".csv"):
+                dest = _dest(name)
+                if dest is None:
+                    skipped.append(os.path.basename(name))
+                    continue
+                up.save(dest)
+                added.append(os.path.basename(dest))
+            else:
+                skipped.append(os.path.basename(name))
+        except zipfile.BadZipFile:
+            errors.append(f"{os.path.basename(name)}: .zip invalido/corrompido")
+        except Exception as e:
+            errors.append(f"{os.path.basename(name)}: {e}")
 
-    return jsonify({"ok": True, "added": len(added), "skipped": len(skipped),
+    return jsonify({"ok": True, "files": len(ups),
+                    "added": len(added), "skipped": len(skipped),
+                    "errors": errors[:20],
                     "added_files": added[:50], "skipped_files": skipped[:20]}), 200
 
 
