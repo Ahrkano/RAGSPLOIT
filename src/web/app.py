@@ -300,6 +300,13 @@ def api_ablation_results():
     return jsonify({"results": scenarios.list_ablation_results()}), 200
 
 
+@app.route("/api/ablation/summary")
+def api_ablation_summary():
+    """Resumo consolidado da ablacao (media por modelo, separado COM/SEM RAG)
+    para a aba Reports. So le os CSVs (nao abre ChromaDB)."""
+    return jsonify(scenarios.summarize_ablation()), 200
+
+
 SCENARIO_CARDS = os.path.join(SRC, "scenario_cards.py")
 
 

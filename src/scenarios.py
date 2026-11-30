@@ -263,3 +263,87 @@ def list_ablation_results(logs_dir=LOGS_DIR, limit=12):
             mtime = 0
         out.append({"file": name, "arm": arm, "columns": cols, "rows": rows, "mtime": mtime})
     return out
+
+
+# --- Resumo consolidado da ablacao (UC2b): media por modelo, por braco -------
+# Colunas do CSV: Model, Inference_Time_sec, Valid_JSON, Correct_Module_Guessed,
+# Exploit_Success. Cada CSV = 1 run (1 linha por modelo). Varios CSVs do mesmo
+# braco (ex.: bateria com N repeticoes) somam runs por modelo; aqui agregamos
+# media do tempo e % de acerto (acertos / runs) por modelo, separando COM/SEM RAG.
+_BOOL_TRUE = {"true", "1", "yes", "y", "sim", "t"}
+
+
+def _as_bool(v):
+    return str(v).strip().lower() in _BOOL_TRUE
+
+
+def _as_float(v):
+    try:
+        return float(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def summarize_ablation(logs_dir=LOGS_DIR):
+    """Consolida TODOS os CSVs de ablacao da pasta (nao-recursivo) em dois
+    quadros — 'sem_rag' (Zero-Shot) e 'com_rag' — com uma linha por modelo:
+    runs, tempo medio de inferencia (s) e % de Valid_JSON / Correct_Module /
+    Exploit_Success sobre a quantidade de runs daquele modelo. Pensado para a
+    aba Reports (nao abre ChromaDB; so le os CSVs)."""
+    arms = {"sem_rag": {}, "com_rag": {}}   # bucket por modelo
+    files_count = {"sem_rag": 0, "com_rag": 0}
+    try:
+        files = glob.glob(os.path.join(logs_dir, "benchmark_v2_samba_*.csv"))
+    except Exception:
+        files = []
+    for fp in files:
+        name = os.path.basename(fp)
+        if "COM_RAG" in name:
+            arm = "com_rag"
+        elif "SEM_RAG" in name:
+            arm = "sem_rag"
+        else:
+            continue
+        rows = []
+        try:
+            with open(fp, newline="") as f:
+                rows = list(csv.DictReader(f))
+        except Exception:
+            continue
+        files_count[arm] += 1
+        for row in rows:
+            model = (row.get("Model") or "").strip()
+            if not model:
+                continue
+            b = arms[arm].setdefault(model, {
+                "runs": 0, "time_sum": 0.0, "time_n": 0,
+                "valid": 0, "correct": 0, "success": 0})
+            b["runs"] += 1
+            t = _as_float(row.get("Inference_Time_sec"))
+            if t is not None:
+                b["time_sum"] += t
+                b["time_n"] += 1
+            b["valid"] += 1 if _as_bool(row.get("Valid_JSON")) else 0
+            b["correct"] += 1 if _as_bool(row.get("Correct_Module_Guessed")) else 0
+            b["success"] += 1 if _as_bool(row.get("Exploit_Success")) else 0
+
+    def _rows(bucket):
+        out = []
+        for model, b in bucket.items():
+            runs = b["runs"] or 1
+            out.append({
+                "model": model,
+                "label": model.split("/", 1)[-1],
+                "runs": b["runs"],
+                "avg_time": round(b["time_sum"] / b["time_n"], 2) if b["time_n"] else None,
+                "pct_valid": round(100.0 * b["valid"] / runs, 1),
+                "pct_correct": round(100.0 * b["correct"] / runs, 1),
+                "pct_success": round(100.0 * b["success"] / runs, 1),
+            })
+        out.sort(key=lambda r: (-r["pct_success"], -r["pct_correct"], r["label"]))
+        return out
+
+    return {
+        "sem_rag": {"files": files_count["sem_rag"], "models": _rows(arms["sem_rag"])},
+        "com_rag": {"files": files_count["com_rag"], "models": _rows(arms["com_rag"])},
+    }

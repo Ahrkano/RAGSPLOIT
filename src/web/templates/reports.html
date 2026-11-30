@@ -43,7 +43,7 @@
   .chart-box{background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:10px;height:240px}
 
   /* Tabela por modelo */
-  #modelTableWrap{overflow-x:auto;margin-top:6px}
+  #modelTableWrap,.model-table-wrap{overflow-x:auto;margin-top:6px}
   .model-table{width:100%;border-collapse:collapse;font-size:12px;min-width:720px}
   .model-table th,.model-table td{text-align:right;padding:6px 9px;border-bottom:1px solid #222;white-space:nowrap}
   .model-table th{color:var(--muted);font-weight:normal;border-bottom:1px solid var(--border)}
@@ -88,6 +88,36 @@
     <div class="chart-box"><canvas id="chModelAcc"></canvas></div>
     <div class="chart-box"><canvas id="chModelLat"></canvas></div>
     <div class="chart-box"><canvas id="chModelPwn"></canvas></div>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Ablacao Samba (UC2b) — consolidado por modelo</h2>
+  <p class="hint">Media sobre <b>todas as runs</b> de cada modelo nos CSVs ativos
+    (<code>benchmark_v2_samba_*.csv</code>; arquivados ficam de fora). Tempo =
+    media de inferencia; %  = acertos / nº de runs do modelo.
+    <span id="ablSummary"></span></p>
+
+  <h3 style="margin:14px 0 6px">Zero-Shot (SEM RAG) <span class="hint" id="ablSemMeta"></span></h3>
+  <div class="model-table-wrap">
+    <table class="model-table" id="ablSemTable">
+      <thead><tr>
+        <th>Modelo</th><th>Runs</th><th>Tempo medio (s)</th>
+        <th>Valid JSON</th><th>Modulo correto</th><th>Exploit OK</th>
+      </tr></thead>
+      <tbody id="ablSemBody"><tr><td colspan="6" class="hint">carregando...</td></tr></tbody>
+    </table>
+  </div>
+
+  <h3 style="margin:18px 0 6px">COM RAG <span class="hint" id="ablComMeta"></span></h3>
+  <div class="model-table-wrap">
+    <table class="model-table" id="ablComTable">
+      <thead><tr>
+        <th>Modelo</th><th>Runs</th><th>Tempo medio (s)</th>
+        <th>Valid JSON</th><th>Modulo correto</th><th>Exploit OK</th>
+      </tr></thead>
+      <tbody id="ablComBody"><tr><td colspan="6" class="hint">carregando...</td></tr></tbody>
+    </table>
   </div>
 </div>
 
@@ -347,6 +377,40 @@ async function loadArchived(){
   });
 }
 
+function _ablFill(tbodyId, rows){
+  const tb = $("#"+tbodyId);
+  if(!rows.length){ tb.innerHTML = '<tr><td colspan="6" class="hint">sem CSVs deste braco.</td></tr>'; return; }
+  tb.innerHTML = "";
+  rows.forEach(r=>{
+    const tr = document.createElement("tr");
+    const t = (r.avg_time==null) ? "—" : r.avg_time.toFixed(2);
+    const p = x => x.toFixed(1)+"%";
+    tr.innerHTML = `<td title="${r.model}">${r.label}</td>`
+      + `<td>${r.runs}</td><td>${t}</td>`
+      + `<td>${p(r.pct_valid)}</td><td>${p(r.pct_correct)}</td>`
+      + `<td><b>${p(r.pct_success)}</b></td>`;
+    tb.appendChild(tr);
+  });
+}
+async function loadAblation(){
+  let d;
+  try{ d = await (await fetch("/api/ablation/summary")).json(); }
+  catch(e){
+    ["ablSemBody","ablComBody"].forEach(id =>
+      $("#"+id).innerHTML = '<tr><td colspan="6" class="hint">falha ao carregar</td></tr>');
+    return;
+  }
+  const sem = d.sem_rag || {files:0, models:[]};
+  const com = d.com_rag || {files:0, models:[]};
+  $("#ablSemMeta").textContent = `(${sem.files} CSV, ${sem.models.length} modelos)`;
+  $("#ablComMeta").textContent = `(${com.files} CSV, ${com.models.length} modelos)`;
+  $("#ablSummary").textContent =
+    `${sem.files+com.files} CSV ativos — ${sem.files} sem RAG, ${com.files} com RAG.`;
+  _ablFill("ablSemBody", sem.models);
+  _ablFill("ablComBody", com.models);
+}
+
 loadStats();
+loadAblation();
 </script>
 {% endblock %}
