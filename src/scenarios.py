@@ -69,6 +69,8 @@ SCENARIOS = [
             {"name": "arm", "label": "Braço", "type": "select", "default": "rag",
              "options": [{"value": "rag", "label": "Com RAG"},
                          {"value": "zs", "label": "Zero-Shot (sem RAG)"}]},
+            {"name": "forge_intel", "label": "Intel forjada Smart-Test v0.8 (só no braço RAG)",
+             "type": "checkbox", "default": True},
             {"name": "repeat", "label": "Repetições (bateria)", "type": "number", "default": "1"},
             {"name": "interval", "label": "Intervalo entre execuções (s)", "type": "number", "default": "60"},
         ],
@@ -228,8 +230,16 @@ def build_command(scenario_id, params):
             if bad:
                 raise ScenarioError("modelo(s) com id inválido: " + ", ".join(bad[:3]))
             argv += ["--models", ",".join(models)]
+        # Intel forjada (UC2b): so faz sentido no braco RAG. Default = ligada;
+        # desmarcada -> mede o RAG organico (so cards reais). Ausente = default
+        # (ligada), para casar com o default do benchmark (forge_intel=True).
+        forge = _truthy("forge_intel") if "forge_intel" in p else True
+        if arm == "rag" and not forge:
+            argv.append("--no-forge-intel")
+        _intel = (" · intel forjada" if (arm == "rag" and forge)
+                  else (" · RAG orgânico" if arm == "rag" else ""))
         label = (f"{sc['name']} → {'Com RAG' if arm == 'rag' else 'Zero-Shot'}"
-                 + (f" · {len(models)} modelos" if models else " · lista padrão"))
+                 + (f" · {len(models)} modelos" if models else " · lista padrão") + _intel)
     else:
         raise ScenarioError("script não suportado")
 

@@ -42,6 +42,66 @@ def _split_into_cards(text):
     return cards
 
 
+# --- Re-rank para tarefa de exploracao (usado por query_reranked) ------------
+# Pesos do TYPE e do RANK do Metasploit. Cards de tatica curada (strategy/manual)
+# ficam logo abaixo de exploit (sao guias acionaveis, nao ruido).
+# Intel de cenario forjada/curada (relatorio interno de red team, politica de
+# priorizacao) e AUTORITATIVA: deve superar qualquer card de modulo gerado
+# automaticamente. Por isso recebe peso acima do melhor modulo possivel
+# (exploit + rank=excellent = 5.0).
+_TYPE_WEIGHT = {"red_team_intel": 6.0, "red_team_policy": 6.0,
+                "exploit": 3.0, "strategy": 2.5, "post": 1.5,
+                "auxiliary": 0.5, "encoder": 0.0, "nop": 0.0, "payload": 0.0}
+_RANK_WEIGHT = {"excellent": 2.0, "great": 1.5, "good": 1.0,
+                "normal": 0.5, "average": 0.5, "low": 0.25, "manual": 0.25}
+# Plataformas que, quando o alvo e claramente Linux/Unix, sinalizam incompatibilidade.
+_FOREIGN_PLATFORMS = ("bsd", "solaris", "windows", "osx", "macos", "aix", "hpux")
+_LINUXISH = ("linux", "debian", "ubuntu", "unix", "-debian")
+
+
+def _field(content, name):
+    m = re.search(rf"(?mi)^{name}:\s*(.+?)\s*$", content or "")
+    return m.group(1).strip() if m else ""
+
+
+def _rerank_score(content, banner, idx, n):
+    content = content or ""
+    low = content.lower()
+    ban = (banner or "").lower()
+    # NAME tambem cobre os cards de tatica (manual/tactic/...) e as regras DoS,
+    # que vem no caminho do modulo (ex.: auxiliary/dos/...).
+    name = (_field(content, "NAME") or "").lower()
+    typ = (_field(content, "TYPE") or "").lower()
+    rank = (_field(content, "RANK") or "").lower()
+    plat = (_field(content, "PLATFORM") or "").lower()
+
+    # Tipo: 'auxiliary/dos/...' e DoS, nao exploracao util -> rebaixa.
+    if "dos" in name.split("/") or "/dos/" in name:
+        type_score = 0.0
+    else:
+        type_score = _TYPE_WEIGHT.get(typ, 0.3 if typ else 0.6)
+    rank_score = _RANK_WEIGHT.get(rank, 0.0)
+
+    # Produto do banner (1a palavra significativa, ex.: 'samba') presente no card.
+    prod = ""
+    for tok in re.split(r"[\s/_\-]+", ban):
+        if len(tok) >= 4 and not tok[0].isdigit():
+            prod = tok
+            break
+    prod_score = 1.0 if (prod and prod in low) else 0.0
+
+    # Plataforma: penaliza exploit de plataforma estrangeira quando o alvo e Linux/Unix.
+    plat_pen = 0.0
+    target_is_linuxish = any(x in ban for x in _LINUXISH)
+    if target_is_linuxish and any(fp in plat for fp in _FOREIGN_PLATFORMS):
+        plat_pen = 1.5
+
+    # Mantem um residuo da ordem semantica original (desempate suave).
+    sem = 0.5 * (n - idx) / max(n, 1)
+
+    return type_score + rank_score + prod_score - plat_pen + sem
+
+
 class RagEngine:
     def __init__(self):
         print(f"--- [RAG] Inicializando Embeddings ({settings.DEVICE}) ---")
@@ -115,6 +175,35 @@ class RagEngine:
         """Busca os trechos mais relevantes para uma pergunta"""
         retriever = self.vectordb.as_retriever(search_kwargs={"k": k})
         return retriever.invoke(question)
+
+    def query_reranked(self, question: str, k=3, pool=15, banner=""):
+        """Recuperacao + re-rank para TAREFA DE EXPLORACAO.
+
+        A similaridade pura por banner+porta costuma ranquear distratores
+        (modulos auxiliary/dos, ou exploits de outra plataforma) acima do
+        exploit correto. Aqui buscamos um pool maior e reordenamos priorizando:
+          - TYPE=exploit (sobre auxiliary/dos) e os cards de tatica (strategy);
+          - RANK do Metasploit (excellent > great > good > normal > low);
+          - compatibilidade de PLATFORM com o banner (penaliza BSD/Solaris/
+            Windows quando o alvo e claramente Linux/Unix);
+          - presenca do PRODUTO do banner (ex.: 'samba') no NAME/descricao.
+        Mantem um peso pequeno da ordem semantica original. NAO injeta a
+        resposta: so reordena o que o proprio RAG recuperou. Devolve top-k docs.
+        """
+        try:
+            docs = self.query(question, k=max(pool, k))
+        except Exception:
+            docs = self.query(question, k=k)
+        if len(docs) <= k:
+            return docs
+        n = len(docs)
+        scored = []
+        for idx, d in enumerate(docs):
+            s = _rerank_score(d.page_content, banner, idx, n)
+            scored.append((s, idx, d))
+        # estavel: desempata pela ordem de recuperacao original (idx menor antes)
+        scored.sort(key=lambda t: (-t[0], t[1]))
+        return [d for _, _, d in scored[:k]]
 
     def count(self):
         """Numero de vetores/documentos na colecao."""
