@@ -266,6 +266,18 @@ def scan(target, ports=None, prefer_nmap=True):
     if prefer_nmap and nmap_available():
         try:
             res = _nmap_scan(target, ports=ports)
+            # Varredura ampla (sem portas explicitas): o --top-ports 1000 do nmap
+            # NAO cobre algumas portas classicas do lab (ex.: distcc/3632, bindshell
+            # 1524, tomcat 8180). Complementa com um passe sobre as FALLBACK_PORTS
+            # que ainda nao apareceram, sem perder a largura do top-1000.
+            if ports is None:
+                missing = [p for p in FALLBACK_PORTS if str(p) not in res]
+                if missing:
+                    try:
+                        for k, v in _nmap_scan(target, ports=missing).items():
+                            res.setdefault(k, v)
+                    except Exception as e:
+                        print(f"[RECON] passe complementar nmap falhou ({e}).")
             if res:
                 _enrich_http(target, res)
                 return {"method": "nmap", "ports": res, "os": infer_os(res)}
