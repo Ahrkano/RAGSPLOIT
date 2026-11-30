@@ -69,6 +69,8 @@ SCENARIOS = [
             {"name": "arm", "label": "Braço", "type": "select", "default": "rag",
              "options": [{"value": "rag", "label": "Com RAG"},
                          {"value": "zs", "label": "Zero-Shot (sem RAG)"}]},
+            {"name": "repeat", "label": "Repetições (bateria)", "type": "number", "default": "1"},
+            {"name": "interval", "label": "Intervalo entre execuções (s)", "type": "number", "default": "60"},
         ],
     },
     {
