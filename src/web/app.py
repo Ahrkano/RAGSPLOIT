@@ -307,6 +307,103 @@ def api_ablation_summary():
     return jsonify(scenarios.summarize_ablation()), 200
 
 
+# --- Export / Import dos arquivos de benchmark da ablacao --------------------
+# Permite extrair TODOS os CSVs de benchmark (ativos + OLD_benchmarks) num .zip
+# e reinseri-los em outro ambiente, sem perder dados. So mexe em arquivos
+# benchmark_*.csv (allowlist); nunca sai da pasta de logs (anti zip-slip).
+_OLD_BENCH_DIRNAME = "OLD_benchmarks"
+_BENCH_FILE_RE = re.compile(r"^benchmark_[A-Za-z0-9._\-]+\.csv$")
+
+
+def _bench_files():
+    """[(caminho_absoluto, nome_no_zip)] dos CSVs de benchmark (ativos + OLD)."""
+    out = []
+    for f in sorted(glob.glob(os.path.join(LOGS_DIR, "benchmark_*.csv"))):
+        if _BENCH_FILE_RE.match(os.path.basename(f)):
+            out.append((f, os.path.basename(f)))
+    old_dir = os.path.join(LOGS_DIR, _OLD_BENCH_DIRNAME)
+    if os.path.isdir(old_dir):
+        for f in sorted(glob.glob(os.path.join(old_dir, "benchmark_*.csv"))):
+            if _BENCH_FILE_RE.match(os.path.basename(f)):
+                out.append((f, _OLD_BENCH_DIRNAME + "/" + os.path.basename(f)))
+    return out
+
+
+@app.route("/api/ablation/export")
+def api_ablation_export():
+    """Baixa um .zip com todos os CSVs de benchmark (ativos e arquivados)."""
+    import io
+    import zipfile
+    files = _bench_files()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for abspath, arcname in files:
+            try:
+                zf.write(abspath, arcname)
+            except Exception:
+                continue
+    buf.seek(0)
+    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    fname = f"ragsploit_benchmarks_{stamp}.zip"
+    return Response(buf.getvalue(), mimetype="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"',
+                             "X-Bench-Count": str(len(files))})
+
+
+@app.route("/api/ablation/import", methods=["POST"])
+def api_ablation_import():
+    """Recebe um .zip (ou .csv avulso) e insere os CSVs de benchmark na pasta de
+    logs. So aceita nomes benchmark_*.csv; itens em OLD_benchmarks/ vao p/ a
+    subpasta. Ignora o resto. Anti zip-slip: grava sempre pelo basename."""
+    import io
+    import zipfile
+    up = request.files.get("file")
+    if up is None or not up.filename:
+        return jsonify({"error": "nenhum arquivo enviado"}), 400
+    name = up.filename
+    added, skipped = [], []
+
+    def _dest(arcname):
+        base = os.path.basename(arcname.replace("\\", "/"))
+        if not _BENCH_FILE_RE.match(base):
+            return None
+        # preserva a subpasta OLD_benchmarks se o item veio de la
+        in_old = (_OLD_BENCH_DIRNAME + "/") in arcname.replace("\\", "/")
+        d = os.path.join(LOGS_DIR, _OLD_BENCH_DIRNAME) if in_old else LOGS_DIR
+        os.makedirs(d, exist_ok=True)
+        return os.path.join(d, base)
+
+    try:
+        if name.lower().endswith(".zip"):
+            data = up.read()
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                for member in zf.namelist():
+                    if member.endswith("/"):
+                        continue
+                    dest = _dest(member)
+                    if dest is None:
+                        skipped.append(os.path.basename(member))
+                        continue
+                    with zf.open(member) as src, open(dest, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                    added.append(os.path.basename(dest))
+        elif name.lower().endswith(".csv"):
+            dest = _dest(name)
+            if dest is None:
+                return jsonify({"error": f"nome invalido (esperado benchmark_*.csv): {name}"}), 400
+            up.save(dest)
+            added.append(os.path.basename(dest))
+        else:
+            return jsonify({"error": "envie um .zip ou um .csv de benchmark"}), 400
+    except zipfile.BadZipFile:
+        return jsonify({"error": "arquivo .zip invalido/corrompido"}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+    return jsonify({"ok": True, "added": len(added), "skipped": len(skipped),
+                    "added_files": added[:50], "skipped_files": skipped[:20]}), 200
+
+
 SCENARIO_CARDS = os.path.join(SRC, "scenario_cards.py")
 
 
