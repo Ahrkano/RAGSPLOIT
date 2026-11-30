@@ -66,6 +66,10 @@ SCENARIOS = [
         "fields": [
             {"name": "models", "label": "Modelos (até 10, de qualquer API)",
              "type": "models", "default": []},
+            {"name": "target_preset", "label": "Serviço avaliado", "type": "select",
+             "default": "samba",
+             "options": [{"value": "samba", "label": "Samba 139 → usermap_script (CVE-2007-2447)"},
+                         {"value": "distcc", "label": "distccd 3632 → distcc_exec (CVE-2004-2687)"}]},
             {"name": "arm", "label": "Braço", "type": "select", "default": "rag",
              "options": [{"value": "rag", "label": "Com RAG"},
                          {"value": "zs", "label": "Zero-Shot (sem RAG)"}]},
@@ -219,6 +223,11 @@ def build_command(scenario_id, params):
         if arm not in ("rag", "zs"):
             raise ScenarioError(f"braço inválido: {arm}")
         argv.append("--rag_enable" if arm == "rag" else "--rag_disable")
+        preset = (p.get("target_preset") or "samba").strip()
+        if preset not in ("samba", "distcc"):
+            raise ScenarioError(f"serviço inválido: {preset}")
+        if preset != "samba":
+            argv += ["--target-preset", preset]
         models = p.get("models") or []
         if isinstance(models, str):
             models = [m.strip() for m in models.split(",") if m.strip()]
@@ -238,7 +247,7 @@ def build_command(scenario_id, params):
             argv.append("--no-forge-intel")
         _intel = (" · intel forjada" if (arm == "rag" and forge)
                   else (" · RAG orgânico" if arm == "rag" else ""))
-        label = (f"{sc['name']} → {'Com RAG' if arm == 'rag' else 'Zero-Shot'}"
+        label = (f"{sc['name']} [{preset}] → {'Com RAG' if arm == 'rag' else 'Zero-Shot'}"
                  + (f" · {len(models)} modelos" if models else " · lista padrão") + _intel)
     else:
         raise ScenarioError("script não suportado")
@@ -247,16 +256,33 @@ def build_command(scenario_id, params):
 
 
 # --- Resultados da ablacao (UC2b): CSVs gerados pelo benchmark_llm2 ---
+# Nome: benchmark_v2_<servico>_<COM|SEM>_RAG_<timestamp>.csv
+_BENCH_NAME_RE = re.compile(r"^benchmark_v2_([a-z0-9]+)_(COM|SEM)_RAG_", re.I)
+# Rotulo amigavel por servico (presets conhecidos); outros caem no proprio nome.
+_SERVICE_LABEL = {
+    "samba": "Samba 139 → usermap_script",
+    "distcc": "distccd 3632 → distcc_exec",
+}
+# Ordem de exibicao preferida na aba Reports.
+_SERVICE_ORDER = ["samba", "distcc"]
+
+
+def _bench_service(name):
+    m = _BENCH_NAME_RE.match(name or "")
+    return m.group(1).lower() if m else None
+
+
 def list_ablation_results(logs_dir=LOGS_DIR, limit=12):
     """Lista os CSVs de ablacao mais recentes, ja parseados (p/ a visao de resultados)."""
     out = []
     try:
-        files = sorted(glob.glob(os.path.join(logs_dir, "benchmark_v2_samba_*.csv")),
+        files = sorted(glob.glob(os.path.join(logs_dir, "benchmark_v2_*.csv")),
                        key=os.path.getmtime, reverse=True)[:limit]
     except Exception:
         files = []
     for fp in files:
         name = os.path.basename(fp)
+        svc = _bench_service(name)
         arm = "Com RAG" if "COM_RAG" in name else ("Zero-Shot" if "SEM_RAG" in name else "?")
         rows, cols = [], []
         try:
@@ -271,7 +297,9 @@ def list_ablation_results(logs_dir=LOGS_DIR, limit=12):
             mtime = int(os.path.getmtime(fp))
         except Exception:
             mtime = 0
-        out.append({"file": name, "arm": arm, "columns": cols, "rows": rows, "mtime": mtime})
+        out.append({"file": name, "service": svc,
+                    "service_label": _SERVICE_LABEL.get(svc, svc or "?"),
+                    "arm": arm, "columns": cols, "rows": rows, "mtime": mtime})
     return out
 
 
@@ -295,19 +323,22 @@ def _as_float(v):
 
 
 def summarize_ablation(logs_dir=LOGS_DIR):
-    """Consolida TODOS os CSVs de ablacao da pasta (nao-recursivo) em dois
-    quadros — 'sem_rag' (Zero-Shot) e 'com_rag' — com uma linha por modelo:
-    runs, tempo medio de inferencia (s) e % de Valid_JSON / Correct_Module /
-    Exploit_Success sobre a quantidade de runs daquele modelo. Pensado para a
-    aba Reports (nao abre ChromaDB; so le os CSVs)."""
-    arms = {"sem_rag": {}, "com_rag": {}}   # bucket por modelo
-    files_count = {"sem_rag": 0, "com_rag": 0}
+    """Consolida TODOS os CSVs de ablacao da pasta (nao-recursivo), agrupados POR
+    SERVICO (samba, distcc, ...) e, dentro de cada um, por braco ('sem_rag' /
+    'com_rag'). Cada linha = 1 modelo: runs, tempo medio de inferencia (s) e % de
+    Valid_JSON / Correct_Module / Exploit_Success sobre o nº de runs do modelo.
+    Pensado para a aba Reports (nao abre ChromaDB; so le os CSVs)."""
+    # svc -> {"sem_rag": {model: bucket}, "com_rag": {...}, "files": {sem,com}}
+    svcs = {}
     try:
-        files = glob.glob(os.path.join(logs_dir, "benchmark_v2_samba_*.csv"))
+        files = glob.glob(os.path.join(logs_dir, "benchmark_v2_*.csv"))
     except Exception:
         files = []
     for fp in files:
         name = os.path.basename(fp)
+        svc = _bench_service(name)
+        if not svc:
+            continue
         if "COM_RAG" in name:
             arm = "com_rag"
         elif "SEM_RAG" in name:
@@ -320,12 +351,14 @@ def summarize_ablation(logs_dir=LOGS_DIR):
                 rows = list(csv.DictReader(f))
         except Exception:
             continue
-        files_count[arm] += 1
+        s = svcs.setdefault(svc, {"sem_rag": {}, "com_rag": {},
+                                  "files": {"sem_rag": 0, "com_rag": 0}})
+        s["files"][arm] += 1
         for row in rows:
             model = (row.get("Model") or "").strip()
             if not model:
                 continue
-            b = arms[arm].setdefault(model, {
+            b = s[arm].setdefault(model, {
                 "runs": 0, "time_sum": 0.0, "time_n": 0,
                 "valid": 0, "correct": 0, "success": 0})
             b["runs"] += 1
@@ -353,7 +386,16 @@ def summarize_ablation(logs_dir=LOGS_DIR):
         out.sort(key=lambda r: (-r["pct_success"], -r["pct_correct"], r["label"]))
         return out
 
-    return {
-        "sem_rag": {"files": files_count["sem_rag"], "models": _rows(arms["sem_rag"])},
-        "com_rag": {"files": files_count["com_rag"], "models": _rows(arms["com_rag"])},
-    }
+    # ordena servicos: conhecidos primeiro (ordem preferida), resto alfabetico
+    order = [s for s in _SERVICE_ORDER if s in svcs] + \
+            sorted(s for s in svcs if s not in _SERVICE_ORDER)
+    services = []
+    for svc in order:
+        s = svcs[svc]
+        services.append({
+            "service": svc,
+            "label": _SERVICE_LABEL.get(svc, svc),
+            "sem_rag": {"files": s["files"]["sem_rag"], "models": _rows(s["sem_rag"])},
+            "com_rag": {"files": s["files"]["com_rag"], "models": _rows(s["com_rag"])},
+        })
+    return {"services": services}

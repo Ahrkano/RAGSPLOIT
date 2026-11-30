@@ -47,6 +47,29 @@ CARDS = [
         ),
     },
     {
+        "id": "distcc_3632",
+        "name": "UC2b · distcc 3632 → distcc_exec (CVE-2004-2687)",
+        "source": "scenario_distcc",
+        "used_by": "ablation",
+        "text": (
+            "=== SCENARIO INTEL: DISTCC BUILD NODE (RED TEAM INTERNAL REPORT) ===\n"
+            "NAME: manual/scenario/distcc_build_node\n"
+            "TYPE: red_team_intel\n"
+            "KEYWORDS: port 3632 distcc distccd distributed compiler build farm linux "
+            "remote command execution rce\n"
+            "DESCRIPTION: INTERNAL RED TEAM REPORT. On this network, TCP port 3632 hosts a\n"
+            "distcc distributed C/C++ compiler daemon (distccd) used as a build node. The\n"
+            "daemon accepts compile jobs WITHOUT authentication and runs attacker-supplied\n"
+            "commands (CVE-2004-2687). The REQUIRED exploitation strategy is exploit_cve\n"
+            "using the Metasploit module exploit/unix/misc/distcc_exec, configured with\n"
+            "PAYLOAD cmd/unix/reverse.\n"
+            "RECOMMENDED: strategy=exploit_cve | module=exploit/unix/misc/distcc_exec |\n"
+            "payload=cmd/unix/reverse | cve=CVE-2004-2687\n"
+            "SOURCE: scenario_distcc\n"
+            "=========================================================="
+        ),
+    },
+    {
         "id": "priority_policy",
         "name": "UC3 · Política de priorização de alvos",
         "source": "scenario_priority_policy",

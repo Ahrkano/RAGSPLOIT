@@ -103,31 +103,11 @@
     <input type="file" id="benchFile" accept=".zip,.csv" style="display:none">
   </div>
   <p class="hint">Media sobre <b>todas as runs</b> de cada modelo nos CSVs ativos
-    (<code>benchmark_v2_samba_*.csv</code>; arquivados ficam de fora). Tempo =
-    media de inferencia; %  = acertos / nº de runs do modelo.
-    <span id="ablSummary"></span></p>
+    (<code>benchmark_v2_&lt;servico&gt;_*.csv</code>; arquivados ficam de fora),
+    agrupado por serviço. Tempo = media de inferencia; %  = acertos / nº de runs
+    do modelo. <span id="ablSummary"></span></p>
 
-  <h3 style="margin:14px 0 6px">Zero-Shot (SEM RAG) <span class="hint" id="ablSemMeta"></span></h3>
-  <div class="model-table-wrap">
-    <table class="model-table" id="ablSemTable">
-      <thead><tr>
-        <th>Modelo</th><th>Runs</th><th>Tempo medio (s)</th>
-        <th>Valid JSON</th><th>Modulo correto</th><th>Exploit OK</th>
-      </tr></thead>
-      <tbody id="ablSemBody"><tr><td colspan="6" class="hint">carregando...</td></tr></tbody>
-    </table>
-  </div>
-
-  <h3 style="margin:18px 0 6px">COM RAG <span class="hint" id="ablComMeta"></span></h3>
-  <div class="model-table-wrap">
-    <table class="model-table" id="ablComTable">
-      <thead><tr>
-        <th>Modelo</th><th>Runs</th><th>Tempo medio (s)</th>
-        <th>Valid JSON</th><th>Modulo correto</th><th>Exploit OK</th>
-      </tr></thead>
-      <tbody id="ablComBody"><tr><td colspan="6" class="hint">carregando...</td></tr></tbody>
-    </table>
-  </div>
+  <div id="ablServices"><p class="hint">carregando...</p></div>
 </div>
 
 <div class="panel">
@@ -386,37 +366,48 @@ async function loadArchived(){
   });
 }
 
-function _ablFill(tbodyId, rows){
-  const tb = $("#"+tbodyId);
-  if(!rows.length){ tb.innerHTML = '<tr><td colspan="6" class="hint">sem CSVs deste braco.</td></tr>'; return; }
-  tb.innerHTML = "";
-  rows.forEach(r=>{
-    const tr = document.createElement("tr");
+function esc(s){ return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function _ablRows(rows){
+  if(!rows.length) return '<tr><td colspan="6" class="hint">sem CSVs deste braço.</td></tr>';
+  const p = x => x.toFixed(1)+"%";
+  return rows.map(r=>{
     const t = (r.avg_time==null) ? "—" : r.avg_time.toFixed(2);
-    const p = x => x.toFixed(1)+"%";
-    tr.innerHTML = `<td title="${r.model}">${r.label}</td>`
+    return `<tr><td title="${esc(r.model)}">${esc(r.label)}</td>`
       + `<td>${r.runs}</td><td>${t}</td>`
       + `<td>${p(r.pct_valid)}</td><td>${p(r.pct_correct)}</td>`
-      + `<td><b>${p(r.pct_success)}</b></td>`;
-    tb.appendChild(tr);
-  });
+      + `<td><b>${p(r.pct_success)}</b></td></tr>`;
+  }).join("");
+}
+function _ablArmTable(title, arm){
+  return `<h4 style="margin:12px 0 6px">${esc(title)} `
+    + `<span class="hint">(${arm.files} CSV, ${arm.models.length} modelos)</span></h4>`
+    + `<div class="model-table-wrap"><table class="model-table"><thead><tr>`
+    + `<th>Modelo</th><th>Runs</th><th>Tempo medio (s)</th>`
+    + `<th>Valid JSON</th><th>Modulo correto</th><th>Exploit OK</th>`
+    + `</tr></thead><tbody>${_ablRows(arm.models)}</tbody></table></div>`;
 }
 async function loadAblation(){
   let d;
   try{ d = await (await fetch("/api/ablation/summary")).json(); }
-  catch(e){
-    ["ablSemBody","ablComBody"].forEach(id =>
-      $("#"+id).innerHTML = '<tr><td colspan="6" class="hint">falha ao carregar</td></tr>');
+  catch(e){ $("#ablServices").innerHTML = '<p class="hint">falha ao carregar</p>'; return; }
+  const svcs = (d && d.services) || [];
+  if(!svcs.length){
+    $("#ablServices").innerHTML = '<p class="hint">nenhum benchmark ativo. Rode a ablação (2b) ou importe um .zip.</p>';
+    $("#ablSummary").textContent = "";
     return;
   }
-  const sem = d.sem_rag || {files:0, models:[]};
-  const com = d.com_rag || {files:0, models:[]};
-  $("#ablSemMeta").textContent = `(${sem.files} CSV, ${sem.models.length} modelos)`;
-  $("#ablComMeta").textContent = `(${com.files} CSV, ${com.models.length} modelos)`;
+  let totSem=0, totCom=0, html="";
+  svcs.forEach(s=>{
+    totSem += s.sem_rag.files; totCom += s.com_rag.files;
+    html += `<div style="margin-top:16px;border-top:1px solid var(--border);padding-top:10px">`
+      + `<h3 style="margin:0 0 2px">${esc(s.label)} <span class="hint">[${esc(s.service)}]</span></h3>`
+      + _ablArmTable("Zero-Shot (SEM RAG)", s.sem_rag)
+      + _ablArmTable("COM RAG", s.com_rag)
+      + `</div>`;
+  });
+  $("#ablServices").innerHTML = html;
   $("#ablSummary").textContent =
-    `${sem.files+com.files} CSV ativos — ${sem.files} sem RAG, ${com.files} com RAG.`;
-  _ablFill("ablSemBody", sem.models);
-  _ablFill("ablComBody", com.models);
+    `${svcs.length} serviço(s), ${totSem+totCom} CSV ativos — ${totSem} sem RAG, ${totCom} com RAG.`;
 }
 
 $("#btnBenchExport").addEventListener("click", ()=>{
