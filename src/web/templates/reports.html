@@ -100,6 +100,9 @@
     <button class="ghost" id="btnBenchImport"
       title="Envia um ou varios .zip/.csv de benchmark gerados em outro ambiente">
       ⬆ Importar benchmarks</button>
+    <button class="ghost" id="btnBenchArchive"
+      title="Move TODOS os CSVs de benchmark para OLD_benchmarks (fora das estatisticas, sem apagar)">
+      🗄 Arquivar benchmarks (zerar)</button>
     <input type="file" id="benchFile" accept=".zip,.csv" multiple style="display:none">
   </div>
   <p class="hint">Media sobre <b>todas as runs</b> de cada modelo nos CSVs ativos
@@ -437,6 +440,18 @@ $("#benchFile").addEventListener("change", async (ev)=>{
     }
   }catch(e){ flash(false, "erro ao importar."); }
   ev.target.value = "";  // permite reenviar os mesmos arquivos
+});
+$("#btnBenchArchive").addEventListener("click", async ()=>{
+  if(!confirm("Arquivar TODOS os CSVs de benchmark e ZERAR as estatisticas da Ablacao?\n\n"+
+    "Os arquivos vao para OLD_benchmarks (NAO sao apagados; o Export continua incluindo-os) "+
+    "e podem ser restaurados via Importar.")) return;
+  try{
+    const r = await postJSON("/api/ablation/archive-all");
+    const d = await r.json().catch(()=>({}));
+    if(r.ok){ flash(true, (d.moved||0)+" CSV(s) de benchmark arquivado(s); ablacao zerada.");
+      loadAblation(); }
+    else flash(false, "falha ao arquivar benchmarks.");
+  }catch(e){ flash(false, "erro ao arquivar benchmarks."); }
 });
 
 loadStats();

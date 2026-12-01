@@ -408,6 +408,29 @@ def api_ablation_import():
                     "added_files": added[:50], "skipped_files": skipped[:20]}), 200
 
 
+@app.route("/api/ablation/archive-all", methods=["POST"])
+def api_ablation_archive_all():
+    """Zera as estatisticas da Ablacao: move TODOS os CSVs de benchmark do
+    top-level para OLD_benchmarks/ (preservados, fora das stats; o Export
+    continua incluindo-os). Nao apaga nada. Espelha /api/logs/archive-all."""
+    old_dir = os.path.join(LOGS_DIR, _OLD_BENCH_DIRNAME)
+    moved = 0
+    try:
+        os.makedirs(old_dir, exist_ok=True)
+        for f in glob.glob(os.path.join(LOGS_DIR, "benchmark_*.csv")):  # so top-level
+            base = os.path.basename(f)
+            if not _BENCH_FILE_RE.match(base):
+                continue
+            try:
+                shutil.move(f, os.path.join(old_dir, base))
+                moved += 1
+            except Exception:
+                pass
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    return jsonify({"ok": True, "moved": moved}), 200
+
+
 SCENARIO_CARDS = os.path.join(SRC, "scenario_cards.py")
 
 
