@@ -37,6 +37,33 @@ class MetasploitClient:
             self.client.consoles.console(self.cid).read()
         except: pass
 
+    def reset_console(self):
+        """Aloca um console NOVO nesta mesma conexao RPC (e destroi o antigo).
+
+        Necessario quando se dispara varios exploits em sequencia: apos o 1o
+        'run' num console, os disparos seguintes NO MESMO console nao abrem
+        sessao (estado residual do msfconsole). Trocar de console a cada disparo
+        restaura o comportamento de 'primeiro disparo'. Comprovado no benchmark
+        (UC2b): compartilhado => 1,0,0 sessoes; console novo por disparo => 1,1,1.
+        """
+        old = self.cid
+        try:
+            self.cid = self.client.consoles.console().cid
+            self._flush_console()
+        except Exception as e:
+            print(f"[MSF] Falha ao alocar console novo: {e}")
+            self.cid = old
+            return self.cid
+        if old is not None:
+            try:
+                self.client.consoles.destroy(old)
+            except Exception:
+                try:
+                    self.client.call("console.destroy", [old])
+                except Exception:
+                    pass
+        return self.cid
+
     def _clean_output(self, text):
         """
         Remove banners ASCII e formata o output para ser denso e util.

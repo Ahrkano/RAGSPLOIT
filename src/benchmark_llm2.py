@@ -273,15 +273,42 @@ def _run_benchmark_inner(enable_rag, models_list, tgt, pkey, forge_source=None, 
                 print(f"    [DEBUG] Dicionario de Opcoes: {options_chosen}")
                 
                 try:
+                    # Snapshot das sessoes ANTES de disparar. So contamos como
+                    # sucesso DESTE modelo uma sessao NOVA (delta), e encerramos
+                    # apenas as novas. A versao antiga lia a lista GLOBAL e dava
+                    # stop em TODAS: com payload assincrono (ex.: cmd/unix/reverse,
+                    # double-reverse) a sessao de um modelo caia na janela do
+                    # vizinho, embaralhando a atribuicao e contaminando a
+                    # comparacao ZS x RAG. (Ver investigacao distcc: claude dava
+                    # 100% sozinho nos dois bracos, mas ~20% no run de 10 modelos.)
+                    before = set((msf.client.call('session.list') or {}).keys())
+                    # Console NOVO por disparo: no mesmo console, so o 1o exploit
+                    # abre sessao; os seguintes falham silenciosamente (estado
+                    # residual). Sem isso, so ~1 modelo pontuava por rodada e a
+                    # comparacao ZS x RAG ficava contaminada por timing.
+                    msf.reset_console()
                     msf.run_module("exploit", module_chosen.replace("exploit/", ""), options_chosen)
-                    # Espera o exploit assentar e a sessao aparecer (por preset)
-                    time.sleep(settle)
-                    
-                    sessions = msf.client.call('session.list') or {}
-                    if sessions:
+                    # Poll pela sessao NOVA em vez de sleep fixo: o payload
+                    # double-reverse (cmd/unix/reverse) abre com latencia variavel
+                    # e, com o console ocupado pelo modelo anterior, um sleep fixo
+                    # perdia a sessao -> so 1 dos N modelos pontuava por rodada.
+                    new_sids = []
+                    deadline = time.time() + max(settle, 12) + 8
+                    while time.time() < deadline:
+                        time.sleep(2)
+                        cur = msf.client.call('session.list') or {}
+                        new_sids = [sid for sid in cur.keys() if sid not in before]
+                        if new_sids:
+                            break
+                    if new_sids:
                         exploit_success = True
-                        for sid in sessions.keys():
+                    # Encerra SO as sessoes que ESTE disparo abriu (preserva as
+                    # dos vizinhos ainda nao contabilizadas).
+                    for sid in new_sids:
+                        try:
                             msf.client.call('session.stop', [str(sid)])
+                        except Exception:
+                            pass
                 except Exception as e:
                     print(f"[!] Falha na execucao do RPC: {e}")
             else:
@@ -306,6 +333,17 @@ def _run_benchmark_inner(enable_rag, models_list, tgt, pkey, forge_source=None, 
                 "Correct_Module_Guessed": False,
                 "Exploit_Success": False
             })
+
+    # Higiene: encerra qualquer sessao remanescente (ex.: aberta tarde e nao
+    # contabilizada), para nao vazar entre repeticoes da bateria.
+    try:
+        for sid in (msf.client.call('session.list') or {}).keys():
+            try:
+                msf.client.call('session.stop', [str(sid)])
+            except Exception:
+                pass
+    except Exception:
+        pass
 
     # --- SALVAR RELATORIO ---
     now = datetime.datetime.now()
