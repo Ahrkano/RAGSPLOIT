@@ -111,6 +111,28 @@
     do modelo. <span id="ablSummary"></span></p>
 
   <div id="ablServices"><p class="hint">carregando...</p></div>
+
+  <div id="ablChartWrap" style="margin-top:20px;display:none">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+                border-top:1px solid var(--border);padding-top:12px">
+      <h3 style="margin:0">Comparativo por modelo — Zero-Shot × RAG</h3>
+      <label class="hint" style="margin-left:auto;display:flex;align-items:center;gap:6px">
+        Métrica:
+        <select id="ablMetric" style="background:var(--panel2);color:var(--fg);
+                border:1px solid var(--border);border-radius:6px;padding:4px 8px;font:inherit">
+          <option value="pct_success">Exploit OK (%)</option>
+          <option value="pct_correct">Módulo correto (%)</option>
+          <option value="pct_valid">Valid JSON (%)</option>
+          <option value="avg_time">Tempo médio de inferência (s)</option>
+        </select>
+      </label>
+    </div>
+    <p class="hint">Barras lado a lado por modelo: <b style="color:#5b8def">Zero-Shot (SEM RAG)</b>
+      vs <b style="color:#2ecc71">COM RAG</b>. Ordenado do <b>pior (topo)</b> ao
+      <b>melhor (base)</b>. Quanto maior a diferença a favor do RAG (exceto em tempo),
+      mais a intel forjada ajudou o modelo a acertar o módulo/exploit.</p>
+    <div id="ablCharts"></div>
+  </div>
 </div>
 
 <div class="panel">
@@ -389,14 +411,17 @@ function _ablArmTable(title, arm){
     + `<th>Valid JSON</th><th>Modulo correto</th><th>Exploit OK</th>`
     + `</tr></thead><tbody>${_ablRows(arm.models)}</tbody></table></div>`;
 }
+let _ablData = null;
 async function loadAblation(){
   let d;
   try{ d = await (await fetch("/api/ablation/summary")).json(); }
   catch(e){ $("#ablServices").innerHTML = '<p class="hint">falha ao carregar</p>'; return; }
+  _ablData = d;
   const svcs = (d && d.services) || [];
   if(!svcs.length){
     $("#ablServices").innerHTML = '<p class="hint">nenhum benchmark ativo. Rode a ablação (2b) ou importe um .zip.</p>';
     $("#ablSummary").textContent = "";
+    renderAblCharts();
     return;
   }
   let totSem=0, totCom=0, html="";
@@ -411,7 +436,123 @@ async function loadAblation(){
   $("#ablServices").innerHTML = html;
   $("#ablSummary").textContent =
     `${svcs.length} serviço(s), ${totSem+totCom} CSV ativos — ${totSem} sem RAG, ${totCom} com RAG.`;
+  renderAblCharts();
 }
+
+// --- Grafico comparativo Zero-Shot x RAG (agrupado por modelo) ---
+const ablCharts = {};
+const ABL_SEM = "#5b8def", ABL_COM = "#2ecc71";   // azul (baseline) vs verde (RAG)
+const ABL_METRIC_LABEL = {
+  pct_success:"Exploit OK (%)", pct_correct:"Módulo correto (%)",
+  pct_valid:"Valid JSON (%)", avg_time:"Tempo médio de inferência (s)"
+};
+function _metricVal(row, metric){
+  if(!row) return null;
+  const v = row[metric];
+  return (v==null) ? null : v;
+}
+// Plugin inline: escreve o valor na ponta de cada barra (horizontal).
+function _ablFmt(v, isTime){
+  if(v==null) return "";
+  return isTime ? (v.toFixed(2)+" s") : (v.toFixed(1)+"%");
+}
+function _barLabelPlugin(isTime){
+  return {
+    id:"ablBarLabels",
+    afterDatasetsDraw(chart){
+      const ctx = chart.ctx;
+      chart.data.datasets.forEach((ds, di)=>{
+        const meta = chart.getDatasetMeta(di);
+        if(meta.hidden) return;
+        meta.data.forEach((bar, i)=>{
+          const txt = _ablFmt(ds.data[i], isTime);
+          if(!txt) return;
+          ctx.save();
+          ctx.font = "600 11px system-ui, sans-serif";
+          ctx.fillStyle = ds.backgroundColor;
+          ctx.textBaseline = "middle";
+          ctx.textAlign = "left";
+          ctx.fillText(txt, bar.x + 6, bar.y);
+          ctx.restore();
+        });
+      });
+    }
+  };
+}
+function renderAblCharts(){
+  const wrap = $("#ablCharts");
+  Object.keys(ablCharts).forEach(k=>{ try{ ablCharts[k].destroy(); }catch(e){} delete ablCharts[k]; });
+  const svcs = (_ablData && _ablData.services) || [];
+  if(typeof Chart === "undefined" || !svcs.length){
+    $("#ablChartWrap").style.display = "none";
+    if(wrap) wrap.innerHTML = "";
+    return;
+  }
+  $("#ablChartWrap").style.display = "block";
+  wrap.innerHTML = "";
+  const metric = $("#ablMetric").value;
+  const isTime = metric === "avg_time";
+  const higherBetter = !isTime;                     // % quanto maior melhor; tempo quanto menor melhor
+  const title  = ABL_METRIC_LABEL[metric] || metric;
+  svcs.forEach((s, si)=>{
+    // uniao de modelos dos dois bracos
+    const semMap = {}, comMap = {}, seen = {};
+    const order = [];
+    s.sem_rag.models.forEach(m=>{ semMap[m.label]=m; if(!seen[m.label]){seen[m.label]=1; order.push(m.label);} });
+    s.com_rag.models.forEach(m=>{ comMap[m.label]=m; if(!seen[m.label]){seen[m.label]=1; order.push(m.label);} });
+    if(!order.length) return;
+    // valor representativo do modelo p/ ordenar (COM RAG; senao SEM RAG)
+    const sortVal = (l)=>{
+      const c = _metricVal(comMap[l], metric), sm = _metricVal(semMap[l], metric);
+      const v = (c!=null) ? c : sm;
+      if(v==null) return higherBetter ? Infinity : -Infinity;  // sem dado -> fundo (melhor)
+      return v;
+    };
+    // pior no topo (primeiro do array = topo no eixo Y)
+    order.sort((a,b)=>{
+      const va = sortVal(a), vb = sortVal(b);
+      return higherBetter ? (va - vb) : (vb - va);
+    });
+    const semData = order.map(l=> _metricVal(semMap[l], metric));
+    const comData = order.map(l=> _metricVal(comMap[l], metric));
+    const hd = document.createElement("div");
+    hd.innerHTML = `<h4 style="margin:16px 0 4px">${esc(s.label)} `
+      + `<span class="hint">[${esc(s.service)}]</span></h4>`;
+    wrap.appendChild(hd);
+    const box = document.createElement("div");
+    box.className = "chart-box";
+    box.style.height = Math.max(200, order.length*34 + 70) + "px";
+    const cid = "ablCh_" + si;
+    box.innerHTML = `<canvas id="${cid}"></canvas>`;
+    wrap.appendChild(box);
+    ablCharts[cid] = new Chart(document.getElementById(cid), {
+      type:"bar",
+      data:{ labels: order, datasets:[
+        {label:"Zero-Shot (SEM RAG)", data: semData, backgroundColor: ABL_SEM,
+         borderWidth:0, borderRadius:4, borderSkipped:false},
+        {label:"COM RAG",             data: comData, backgroundColor: ABL_COM,
+         borderWidth:0, borderRadius:4, borderSkipped:false}
+      ]},
+      options:{ indexAxis:"y", responsive:true, maintainAspectRatio:false,
+        layout:{padding:{right:58}},            // espaco p/ o rotulo na ponta da barra
+        plugins:{
+          legend:{display:true, labels:{color:"#d7d7d7"}},
+          title:{display:true, text:title, color:"#d7d7d7"},
+          tooltip:{callbacks:{label:(c)=>{
+            const v = c.parsed.x;
+            return c.dataset.label + ": " + (v==null ? "—" : _ablFmt(v, isTime));
+          }}}
+        },
+        scales:{
+          x:{beginAtZero:true, max: isTime ? undefined : 100,
+             ticks:{color:"#8a8a8a"}, grid:{color:"#222"}},
+          y:{ticks:{color:"#8a8a8a"}, grid:{color:"#222"}}
+        }},
+      plugins:[ _barLabelPlugin(isTime) ]
+    });
+  });
+}
+document.addEventListener("change", (e)=>{ if(e.target && e.target.id==="ablMetric") renderAblCharts(); });
 
 $("#btnBenchExport").addEventListener("click", ()=>{
   // download direto (navegador salva o .zip; endpoint exige sessao autenticada)
