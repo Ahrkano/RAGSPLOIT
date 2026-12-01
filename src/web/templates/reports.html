@@ -156,9 +156,11 @@
   <div id="ablConsolidatedWrap" style="margin-top:20px;display:none;
        border-top:1px solid var(--border);padding-top:14px">
     <h3 style="margin:0 0 4px">Consolidado — todos os modelos × todos os cenários</h3>
-    <p class="hint">Média <b>ponderada pelo nº de runs</b> de cada métrica sobre
-      <b>todos os modelos e serviços</b>, <b style="color:#5b8def">Zero-Shot</b> vs
-      <b style="color:#2ecc71">COM RAG</b>. Visão rápida do efeito geral do RAG.</p>
+    <p class="hint">Por modelo (média <b>ponderada pelo nº de runs</b> sobre
+      <b>todos os serviços</b>), <b style="color:#5b8def">Zero-Shot</b> vs
+      <b style="color:#2ecc71">COM RAG</b>, para <b>Exploit OK</b> e <b>Módulo
+      correto</b>. Ordenado do pior (topo) ao melhor (base). Visão rápida do
+      efeito geral do RAG.</p>
     <div id="ablConsolidated"></div>
   </div>
 </div>
@@ -586,43 +588,79 @@ function renderAblCharts(){
     });
   });
 }
-// --- Grafico CONSOLIDADO: media (ponderada por runs) de todos os modelos e
-//     servicos, por metrica %, Zero-Shot vs RAG. Visao rapida do efeito do RAG.
-let consChart = null;
+// --- Grafico CONSOLIDADO: mesma forma do "Comparativo por modelo" (barras
+//     horizontais, modelos no eixo Y, Zero-Shot x RAG), mas com cada modelo
+//     POOLADO entre todos os servicos (media ponderada por runs). Um grafico
+//     por metrica: Exploit OK e Modulo correto.
+let consCharts = {};
+// Agrega as linhas por MODELO somando entre servicos (media ponderada por runs).
+function _poolByModel(){
+  const svcs = (_ablData && _ablData.services) || [];
+  const mets = ["pct_success","pct_correct"];
+  const sem = {}, com = {}, seen = {}, order = [];
+  function acc(store, rows){
+    (rows||[]).forEach(r=>{
+      const l = r.label;
+      if(!seen[l]){ seen[l]=1; order.push(l); }
+      const o = store[l] || (store[l]={});
+      mets.forEach(m=>{
+        if(r[m]!=null && r.runs){
+          o["_s_"+m] = (o["_s_"+m]||0) + r[m]*r.runs;
+          o["_n_"+m] = (o["_n_"+m]||0) + r.runs;
+        }
+      });
+    });
+  }
+  svcs.forEach(s=>{ acc(sem, s.sem_rag.models); acc(com, s.com_rag.models); });
+  const fin = store => Object.keys(store).forEach(l=>{
+    const o = store[l];
+    mets.forEach(m=>{ o[m] = o["_n_"+m] ? o["_s_"+m]/o["_n_"+m] : null; });
+  });
+  fin(sem); fin(com);
+  return {order, sem, com};
+}
 function renderConsolidated(){
+  Object.values(consCharts).forEach(c=>{ try{ c.destroy(); }catch(e){} });
+  consCharts = {};
   const wrap = $("#ablConsolidatedWrap");
   const box  = $("#ablConsolidated");
-  if(consChart){ try{ consChart.destroy(); }catch(e){} consChart = null; }
   const svcs = (_ablData && _ablData.services) || [];
   if(typeof Chart === "undefined" || !svcs.length){
     wrap.style.display = "none"; box.innerHTML = ""; return;
   }
-  const mets = ["pct_success","pct_correct","pct_valid"];
-  const acc = {sem:{}, com:{}};
-  mets.forEach(m=>{ acc.sem[m]={s:0,n:0}; acc.com[m]={s:0,n:0}; });
-  const add = (arm, rows)=> (rows||[]).forEach(r=>{
-    mets.forEach(m=>{ if(r[m]!=null && r.runs){ arm[m].s += r[m]*r.runs; arm[m].n += r.runs; } });
-  });
-  svcs.forEach(s=>{ add(acc.sem, s.sem_rag.models); add(acc.com, s.com_rag.models); });
-  const avg = o => o.n ? o.s/o.n : null;
-  const semData = mets.map(m=>avg(acc.sem[m]));
-  const comData = mets.map(m=>avg(acc.com[m]));
-  wrap.style.display = "block";
-  box.innerHTML = `<div class="chart-box" style="height:280px"><canvas id="consCanvas"></canvas></div>`;
-  consChart = new Chart(document.getElementById("consCanvas"), {
-    type:"bar",
-    data:{ labels:["Exploit OK","Módulo correto","Valid JSON"], datasets:[
-      {label:"Zero-Shot (SEM RAG)", data:semData, backgroundColor:ABL_SEM, borderRadius:4, borderSkipped:false},
-      {label:"COM RAG",             data:comData, backgroundColor:ABL_COM, borderRadius:4, borderSkipped:false}
-    ]},
-    options:{ responsive:true, maintainAspectRatio:false,
-      plugins:{
-        legend:{labels:{color:"#d7d7d7"}},
-        title:{display:true, text:"Média de todos os modelos e serviços (%)", color:"#d7d7d7"},
-        tooltip:{callbacks:{label:c=>c.dataset.label+": "+(c.parsed.y==null?"—":c.parsed.y.toFixed(1)+"%")}}
-      },
-      scales:{ x:{ticks:{color:"#8a8a8a"},grid:{color:"#222"}},
-               y:{beginAtZero:true, max:100, ticks:{color:"#8a8a8a"}, grid:{color:"#222"}} }}
+  wrap.style.display = "block"; box.innerHTML = "";
+  const pool = _poolByModel();
+  [["pct_success","Exploit OK (%)"], ["pct_correct","Módulo correto (%)"]].forEach(([metric,title], i)=>{
+    const val = (store,l)=> (store[l] ? store[l][metric] : null);
+    const order = pool.order.filter(l=> val(pool.sem,l)!=null || val(pool.com,l)!=null);
+    if(!order.length) return;
+    const sortVal = l=>{ const c=val(pool.com,l), sm=val(pool.sem,l); const v=(c!=null)?c:sm; return v==null?Infinity:v; };
+    order.sort((a,b)=> sortVal(a)-sortVal(b));   // pior no topo, melhor na base
+    const semData = order.map(l=> val(pool.sem,l));
+    const comData = order.map(l=> val(pool.com,l));
+    const cid = "consCh_" + i;
+    const h = Math.max(200, order.length*34 + 70);
+    const d = document.createElement("div");
+    d.innerHTML = `<div class="chart-box" style="height:${h}px"><canvas id="${cid}"></canvas></div>`;
+    d.style.marginTop = "10px";
+    box.appendChild(d);
+    consCharts[cid] = new Chart(document.getElementById(cid), {
+      type:"bar",
+      data:{ labels: order, datasets:[
+        {label:"Zero-Shot (SEM RAG)", data:semData, backgroundColor:ABL_SEM, borderWidth:0, borderRadius:4, borderSkipped:false},
+        {label:"COM RAG",             data:comData, backgroundColor:ABL_COM, borderWidth:0, borderRadius:4, borderSkipped:false}
+      ]},
+      options:{ indexAxis:"y", responsive:true, maintainAspectRatio:false,
+        layout:{padding:{right:58}},
+        plugins:{
+          legend:{display:true, labels:{color:"#d7d7d7"}},
+          title:{display:true, text:title, color:"#d7d7d7"},
+          tooltip:{callbacks:{label:c=>c.dataset.label+": "+(c.parsed.x==null?"—":_ablFmt(c.parsed.x,false))}}
+        },
+        scales:{ x:{beginAtZero:true, max:100, ticks:{color:"#8a8a8a"}, grid:{color:"#222"}},
+                 y:{ticks:{color:"#8a8a8a"}, grid:{color:"#222"}} }},
+      plugins:[ _barLabelPlugin(false) ]
+    });
   });
 }
 document.addEventListener("change", (e)=>{ if(e.target && e.target.id==="ablMetric") renderAblCharts(); });
