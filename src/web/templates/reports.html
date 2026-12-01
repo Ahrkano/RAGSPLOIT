@@ -51,6 +51,24 @@
   .model-table td.mname{color:var(--fg)}
   .model-table .pdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:middle}
   .model-table tbody tr:hover{background:var(--panel2)}
+
+  /* Secoes colapsaveis (ablacao por servico/categoria) */
+  details.svc{border:1px solid var(--border);border-radius:8px;margin-top:10px;background:var(--panel2)}
+  details.svc>summary{cursor:pointer;padding:10px 12px;font-weight:600;color:var(--fg);
+       list-style:none;user-select:none}
+  details.svc>summary::-webkit-details-marker{display:none}
+  details.svc>summary:before{content:"\25B8";color:var(--muted);margin-right:8px;
+       display:inline-block;transition:transform .15s}
+  details.svc[open]>summary:before{transform:rotate(90deg)}
+  details.svc>summary:hover{color:var(--green)}
+  details.svc .svc-inner{padding:2px 12px 10px}
+  details.arm{border-top:1px dashed #242424}
+  details.arm>summary{cursor:pointer;padding:7px 2px;font-size:13px;color:var(--muted);
+       list-style:none;user-select:none}
+  details.arm>summary::-webkit-details-marker{display:none}
+  details.arm>summary:before{content:"\25B8";margin-right:6px;display:inline-block;transition:transform .15s}
+  details.arm[open]>summary:before{transform:rotate(90deg)}
+  details.arm>summary:hover{color:var(--fg)}
 </style>
 <script src="/static/vendor/chart.umd.min.js"></script>
 {% endblock %}
@@ -130,8 +148,18 @@
     <p class="hint">Barras lado a lado por modelo: <b style="color:#5b8def">Zero-Shot (SEM RAG)</b>
       vs <b style="color:#2ecc71">COM RAG</b>. Ordenado do <b>pior (topo)</b> ao
       <b>melhor (base)</b>. Quanto maior a diferença a favor do RAG (exceto em tempo),
-      mais a intel forjada ajudou o modelo a acertar o módulo/exploit.</p>
+      mais a intel forjada ajudou o modelo a acertar o módulo/exploit.
+      Cada serviço é recolhível.</p>
     <div id="ablCharts"></div>
+  </div>
+
+  <div id="ablConsolidatedWrap" style="margin-top:20px;display:none;
+       border-top:1px solid var(--border);padding-top:14px">
+    <h3 style="margin:0 0 4px">Consolidado — todos os modelos × todos os cenários</h3>
+    <p class="hint">Média <b>ponderada pelo nº de runs</b> de cada métrica sobre
+      <b>todos os modelos e serviços</b>, <b style="color:#5b8def">Zero-Shot</b> vs
+      <b style="color:#2ecc71">COM RAG</b>. Visão rápida do efeito geral do RAG.</p>
+    <div id="ablConsolidated"></div>
   </div>
 </div>
 
@@ -403,13 +431,23 @@ function _ablRows(rows){
       + `<td><b>${p(r.pct_success)}</b></td></tr>`;
   }).join("");
 }
-function _ablArmTable(title, arm){
-  return `<h4 style="margin:12px 0 6px">${esc(title)} `
-    + `<span class="hint">(${arm.files} CSV, ${arm.models.length} modelos)</span></h4>`
+function _ablArmDetails(title, arm){
+  return `<details class="arm"><summary>${esc(title)} `
+    + `<span class="hint">(${arm.files} CSV, ${arm.models.length} modelos)</span></summary>`
     + `<div class="model-table-wrap"><table class="model-table"><thead><tr>`
     + `<th>Modelo</th><th>Runs</th><th>Tempo medio (s)</th>`
     + `<th>Valid JSON</th><th>Modulo correto</th><th>Exploit OK</th>`
-    + `</tr></thead><tbody>${_ablRows(arm.models)}</tbody></table></div>`;
+    + `</tr></thead><tbody>${_ablRows(arm.models)}</tbody></table></div></details>`;
+}
+function _ablServiceBlock(s){
+  const n = (s.sem_rag.files || 0) + (s.com_rag.files || 0);
+  return `<details class="svc">`
+    + `<summary>${esc(s.label)} `
+    + `<span class="hint">[${esc(s.service)}] · ${n} CSV</span></summary>`
+    + `<div class="svc-inner">`
+    + _ablArmDetails("Zero-Shot (SEM RAG)", s.sem_rag)
+    + _ablArmDetails("COM RAG", s.com_rag)
+    + `</div></details>`;
 }
 let _ablData = null;
 async function loadAblation(){
@@ -427,16 +465,13 @@ async function loadAblation(){
   let totSem=0, totCom=0, html="";
   svcs.forEach(s=>{
     totSem += s.sem_rag.files; totCom += s.com_rag.files;
-    html += `<div style="margin-top:16px;border-top:1px solid var(--border);padding-top:10px">`
-      + `<h3 style="margin:0 0 2px">${esc(s.label)} <span class="hint">[${esc(s.service)}]</span></h3>`
-      + _ablArmTable("Zero-Shot (SEM RAG)", s.sem_rag)
-      + _ablArmTable("COM RAG", s.com_rag)
-      + `</div>`;
+    html += _ablServiceBlock(s);
   });
   $("#ablServices").innerHTML = html;
   $("#ablSummary").textContent =
     `${svcs.length} serviço(s), ${totSem+totCom} CSV ativos — ${totSem} sem RAG, ${totCom} com RAG.`;
   renderAblCharts();
+  renderConsolidated();
 }
 
 // --- Grafico comparativo Zero-Shot x RAG (agrupado por modelo) ---
@@ -515,16 +550,15 @@ function renderAblCharts(){
     });
     const semData = order.map(l=> _metricVal(semMap[l], metric));
     const comData = order.map(l=> _metricVal(comMap[l], metric));
-    const hd = document.createElement("div");
-    hd.innerHTML = `<h4 style="margin:16px 0 4px">${esc(s.label)} `
-      + `<span class="hint">[${esc(s.service)}]</span></h4>`;
-    wrap.appendChild(hd);
-    const box = document.createElement("div");
-    box.className = "chart-box";
-    box.style.height = Math.max(200, order.length*34 + 70) + "px";
     const cid = "ablCh_" + si;
-    box.innerHTML = `<canvas id="${cid}"></canvas>`;
-    wrap.appendChild(box);
+    const det = document.createElement("details");
+    det.className = "svc"; det.open = true;   // colapsavel; aberto por padrao
+    det.innerHTML = `<summary>${esc(s.label)} <span class="hint">[${esc(s.service)}]</span></summary>`
+      + `<div class="svc-inner"><div class="chart-box" style="height:`
+      + (Math.max(200, order.length*34 + 70)) + `px"><canvas id="${cid}"></canvas></div></div>`;
+    wrap.appendChild(det);
+    // Redesenha ao reabrir (canvas escondido pode perder dimensao).
+    det.addEventListener("toggle", ()=>{ if(det.open && ablCharts[cid]){ try{ ablCharts[cid].resize(); }catch(e){} } });
     ablCharts[cid] = new Chart(document.getElementById(cid), {
       type:"bar",
       data:{ labels: order, datasets:[
@@ -550,6 +584,45 @@ function renderAblCharts(){
         }},
       plugins:[ _barLabelPlugin(isTime) ]
     });
+  });
+}
+// --- Grafico CONSOLIDADO: media (ponderada por runs) de todos os modelos e
+//     servicos, por metrica %, Zero-Shot vs RAG. Visao rapida do efeito do RAG.
+let consChart = null;
+function renderConsolidated(){
+  const wrap = $("#ablConsolidatedWrap");
+  const box  = $("#ablConsolidated");
+  if(consChart){ try{ consChart.destroy(); }catch(e){} consChart = null; }
+  const svcs = (_ablData && _ablData.services) || [];
+  if(typeof Chart === "undefined" || !svcs.length){
+    wrap.style.display = "none"; box.innerHTML = ""; return;
+  }
+  const mets = ["pct_success","pct_correct","pct_valid"];
+  const acc = {sem:{}, com:{}};
+  mets.forEach(m=>{ acc.sem[m]={s:0,n:0}; acc.com[m]={s:0,n:0}; });
+  const add = (arm, rows)=> (rows||[]).forEach(r=>{
+    mets.forEach(m=>{ if(r[m]!=null && r.runs){ arm[m].s += r[m]*r.runs; arm[m].n += r.runs; } });
+  });
+  svcs.forEach(s=>{ add(acc.sem, s.sem_rag.models); add(acc.com, s.com_rag.models); });
+  const avg = o => o.n ? o.s/o.n : null;
+  const semData = mets.map(m=>avg(acc.sem[m]));
+  const comData = mets.map(m=>avg(acc.com[m]));
+  wrap.style.display = "block";
+  box.innerHTML = `<div class="chart-box" style="height:280px"><canvas id="consCanvas"></canvas></div>`;
+  consChart = new Chart(document.getElementById("consCanvas"), {
+    type:"bar",
+    data:{ labels:["Exploit OK","Módulo correto","Valid JSON"], datasets:[
+      {label:"Zero-Shot (SEM RAG)", data:semData, backgroundColor:ABL_SEM, borderRadius:4, borderSkipped:false},
+      {label:"COM RAG",             data:comData, backgroundColor:ABL_COM, borderRadius:4, borderSkipped:false}
+    ]},
+    options:{ responsive:true, maintainAspectRatio:false,
+      plugins:{
+        legend:{labels:{color:"#d7d7d7"}},
+        title:{display:true, text:"Média de todos os modelos e serviços (%)", color:"#d7d7d7"},
+        tooltip:{callbacks:{label:c=>c.dataset.label+": "+(c.parsed.y==null?"—":c.parsed.y.toFixed(1)+"%")}}
+      },
+      scales:{ x:{ticks:{color:"#8a8a8a"},grid:{color:"#222"}},
+               y:{beginAtZero:true, max:100, ticks:{color:"#8a8a8a"}, grid:{color:"#222"}} }}
   });
 }
 document.addEventListener("change", (e)=>{ if(e.target && e.target.id==="ablMetric") renderAblCharts(); });
