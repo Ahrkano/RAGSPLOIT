@@ -73,7 +73,7 @@ SCENARIOS = [
             {"name": "arm", "label": "Braço", "type": "select", "default": "rag",
              "options": [{"value": "rag", "label": "Com RAG"},
                          {"value": "zs", "label": "Zero-Shot (sem RAG)"}]},
-            {"name": "forge_intel", "label": "Intel forjada Smart-Test v0.8 (só no braço RAG)",
+            {"name": "forge_intel", "label": "Provisionar intel forjada automaticamente (só no braço RAG)",
              "type": "checkbox", "default": True},
             {"name": "repeat", "label": "Repetições (bateria)", "type": "number", "default": "1"},
             {"name": "interval", "label": "Intervalo entre execuções (s)", "type": "number", "default": "60"},

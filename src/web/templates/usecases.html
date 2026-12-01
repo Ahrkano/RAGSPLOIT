@@ -78,6 +78,20 @@ usam o mesmo motor (engine) compartilhado; a <b>Ablação</b> roda o benchmark e
      (a multi-seleção da <b>Ablação</b>, abaixo, é independente deste modelo ativo).</p>
 </div>
 
+<div class="panel" style="margin-bottom:14px">
+  <div class="uc-actions" style="margin-top:0">
+    <b style="color:var(--purple)">Intel forjada no RAG — provisionamento manual</b>
+    <span class="spacer"></span>
+    <button type="button" class="ghost" id="reloadCards">Atualizar</button>
+  </div>
+  <p class="hint">A <b>Ablação (2b)</b> provisiona e remove a intel forjada <b>sozinha</b> quando a
+    opção <i>“Provisionar intel forjada automaticamente”</i> do caso está marcada — você
+    <b>não precisa</b> mexer aqui para rodar a 2b. Use este painel só para plantar/remover
+    manualmente os documentos forjados (ex.: UC2 A/B RAG, UC3 multi-alvo ou depuração).
+    Cada card mostra se está provisionado e em qual caso é usado.</p>
+  <div id="scCards"><span class="hint">carregando…</span></div>
+</div>
+
 {% for group, scens in grouped %}
 <div class="gsec">
   <div class="glabel">{{ group }}</div>
@@ -136,18 +150,6 @@ usam o mesmo motor (engine) compartilhado; a <b>Ablação</b> roda o benchmark e
   {% include "_monitor.html" %}
 
   <div class="term-wrap"><div id="term"></div></div>
-</div>
-
-<div class="panel">
-  <div class="uc-actions" style="margin-top:0">
-    <b style="color:var(--purple)">Intel forjada (RAG) para os experimentos</b>
-    <span class="spacer"></span>
-    <button type="button" class="ghost" id="reloadCards">Atualizar</button>
-  </div>
-  <p class="hint">UC2 e UC3 precisam de um documento plantado no RAG antes de rodar
-    (Smart-Test v0.8 na porta 139; política de priorização de alvos). Provisione antes
-    do braço <b>com RAG</b> e remova depois para não poluir o conhecimento.</p>
-  <div id="scCards"><span class="hint">carregando…</span></div>
 </div>
 
 <div class="panel">
