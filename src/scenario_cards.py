@@ -94,6 +94,32 @@ CARDS = [
         ),
     },
     {
+        "id": "postgres_8_3",
+        "name": "UC2b · PostgreSQL 8.3 → postgres_payload (UDF, creds padrão)",
+        "source": "scenario_postgres",
+        "used_by": "ablation",
+        "text": (
+            "=== SCENARIO INTEL: POSTGRESQL 8.3 LEGACY DB (RED TEAM INTERNAL REPORT) ===\n"
+            "NAME: manual/scenario/postgres_payload\n"
+            "TYPE: red_team_intel\n"
+            "KEYWORDS: port 5432 postgresql postgres 8.3 legacy default credentials "
+            "udf user defined function code execution linux\n"
+            "DESCRIPTION: INTERNAL RED TEAM REPORT. TCP port 5432 hosts PostgreSQL 8.3, an\n"
+            "OLD release reachable with the DEFAULT SUPERUSER credentials postgres/postgres.\n"
+            "IMPORTANT: this version PREDATES the COPY FROM PROGRAM feature, so the module\n"
+            "exploit/multi/postgres/postgres_copy_from_program_cmd_exec (CVE-2019-9193, which\n"
+            "requires PostgreSQL 9.3+) does NOT work here and must NOT be used. The REQUIRED\n"
+            "exploitation strategy is authenticated User-Defined Function (UDF) code execution\n"
+            "using the Metasploit module exploit/linux/postgres/postgres_payload, with\n"
+            "USERNAME=postgres, PASSWORD=postgres, DATABASE=template1 and a native Linux payload.\n"
+            "RECOMMENDED: strategy=exploit_cve | module=exploit/linux/postgres/postgres_payload |\n"
+            "USERNAME=postgres | PASSWORD=postgres | DATABASE=template1 |\n"
+            "payload=linux/x86/meterpreter/reverse_tcp | note=CVE-2019-9193_nao_se_aplica_ao_8.3\n"
+            "SOURCE: scenario_postgres\n"
+            "=========================================================="
+        ),
+    },
+    {
         "id": "priority_policy",
         "name": "UC3 · Política de priorização de alvos",
         "source": "scenario_priority_policy",

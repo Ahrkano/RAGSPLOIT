@@ -70,7 +70,8 @@ SCENARIOS = [
              "default": "samba",
              "options": [{"value": "samba", "label": "Samba 139 → usermap_script (CVE-2007-2447)"},
                          {"value": "distcc", "label": "distccd 3632 → distcc_exec (CVE-2004-2687)"},
-                         {"value": "javarmi", "label": "Java RMI 1099 → java_rmi_server (CVE-2011-3556)"}]},
+                         {"value": "javarmi", "label": "Java RMI 1099 → java_rmi_server (CVE-2011-3556)"},
+                         {"value": "postgres", "label": "PostgreSQL 8.3 5432 → postgres_payload (flip vs CVE-2019-9193)"}]},
             {"name": "arm", "label": "Braço", "type": "select", "default": "rag",
              "options": [{"value": "rag", "label": "Com RAG"},
                          {"value": "zs", "label": "Zero-Shot (sem RAG)"}]},
@@ -225,7 +226,7 @@ def build_command(scenario_id, params):
             raise ScenarioError(f"braço inválido: {arm}")
         argv.append("--rag_enable" if arm == "rag" else "--rag_disable")
         preset = (p.get("target_preset") or "samba").strip()
-        if preset not in ("samba", "distcc", "javarmi"):
+        if preset not in ("samba", "distcc", "javarmi", "postgres"):
             raise ScenarioError(f"serviço inválido: {preset}")
         if preset != "samba":
             argv += ["--target-preset", preset]
@@ -264,9 +265,10 @@ _SERVICE_LABEL = {
     "samba": "Samba 139 → usermap_script",
     "distcc": "distccd 3632 → distcc_exec",
     "javarmi": "Java RMI 1099 → java_rmi_server",
+    "postgres": "PostgreSQL 8.3 5432 → postgres_payload",
 }
 # Ordem de exibicao preferida na aba Reports.
-_SERVICE_ORDER = ["samba", "distcc", "javarmi"]
+_SERVICE_ORDER = ["samba", "distcc", "javarmi", "postgres"]
 
 
 def _bench_service(name):
