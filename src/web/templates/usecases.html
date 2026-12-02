@@ -36,6 +36,20 @@
   .abl-card h4{margin:0 0 6px;font-size:13px;color:var(--cyan)}
   .abl-card table{font-size:12px}
   .abl-card td,.abl-card th{padding:5px 8px}
+  /* Resultados da ablacao como botoes colapsaveis (estilo "logs") */
+  details.abl{border:1px solid var(--border);border-radius:8px;margin-bottom:8px;background:#0a0a0a;overflow:hidden}
+  details.abl>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;
+      padding:10px 12px;font-size:13px;user-select:none}
+  details.abl>summary::-webkit-details-marker{display:none}
+  details.abl>summary::before{content:"▸";color:var(--muted);flex:0 0 auto;transition:transform .15s}
+  details.abl[open]>summary::before{transform:rotate(90deg)}
+  details.abl>summary:hover{background:var(--panel2)}
+  details.abl>summary .a-arm{color:var(--cyan);font-weight:bold}
+  details.abl>summary .a-file{color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  details.abl>summary .a-meta{color:var(--muted);font-size:11px;margin-left:auto;flex:0 0 auto}
+  details.abl .abl-body{padding:0 12px 12px;border-top:1px solid var(--border)}
+  details.abl table{font-size:12px;margin-top:10px}
+  details.abl td,details.abl th{padding:5px 8px}
   .v-ok{color:var(--green)} .v-no{color:var(--red)}
   .model-pick{border:1px solid var(--border);border-radius:6px;background:#0a0a0a;
               max-height:200px;overflow:auto;padding:6px 8px;display:flex;flex-direction:column;gap:2px}
@@ -277,16 +291,22 @@ async function loadAblation(){
     if(!results || !results.length){ box.innerHTML='<span class="hint">nenhum CSV de ablação ainda. Rode o caso 2b.</span>'; return; }
     box.innerHTML="";
     for(const res of results){
-      const div=document.createElement("div"); div.className="abl-card";
+      const det=document.createElement("details"); det.className="abl";
       const dt = res.mtime ? new Date(res.mtime*1000).toLocaleString() : "";
-      let html=`<h4>${res.arm} — ${res.file} <span class="hint">${dt}</span></h4>`;
-      if(res.rows && res.rows.length){
-        html+="<table><thead><tr>"+res.columns.map(c=>`<th>${c}</th>`).join("")+"</tr></thead><tbody>";
+      const nrows = (res.rows && res.rows.length) ? res.rows.length : 0;
+      let body;
+      if(nrows){
+        body="<table><thead><tr>"+res.columns.map(c=>`<th>${c}</th>`).join("")+"</tr></thead><tbody>";
         for(const row of res.rows)
-          html+="<tr>"+res.columns.map(c=>`<td>${cell(row[c]??"")}</td>`).join("")+"</tr>";
-        html+="</tbody></table>";
-      } else html+='<span class="hint">(sem linhas)</span>';
-      div.innerHTML=html; box.appendChild(div);
+          body+="<tr>"+res.columns.map(c=>`<td>${cell(row[c]??"")}</td>`).join("")+"</tr>";
+        body+="</tbody></table>";
+      } else body='<span class="hint">(sem linhas)</span>';
+      det.innerHTML=
+        `<summary><span class="a-arm">${res.arm}</span>`+
+        `<span class="a-file">${res.file}</span>`+
+        `<span class="a-meta">${nrows} linha${nrows===1?'':'s'}${dt?' · '+dt:''}</span></summary>`+
+        `<div class="abl-body">${body}</div>`;
+      box.appendChild(det);
     }
   }catch(e){ box.innerHTML='<span class="hint">erro ao carregar resultados: '+e+'</span>'; }
 }
