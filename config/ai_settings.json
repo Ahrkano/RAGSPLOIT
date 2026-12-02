@@ -1,6 +1,6 @@
 {
-    "provider": "anthropic",
-    "model": "anthropic/claude-opus-5-5",
+    "provider": "openai",
+    "model": "openai/gpt-4o-mini",
     "temperature": 0.1,
     "max_tokens": 2000
 }
