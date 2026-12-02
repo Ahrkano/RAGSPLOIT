@@ -120,18 +120,28 @@ def save_config(provider, model):
 
 # --- Listagem de modelos por provedor ---
 def fetch_google_models(api_key):
-    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
-    try:
-        r = requests.get(url, timeout=8)
-        if r.status_code != 200:
-            return []
-        data = r.json()
-        out = [m["name"].replace("models/", "")
-               for m in data.get("models", [])
-               if "generateContent" in m.get("supportedGenerationMethods", [])]
-        return sorted(out, reverse=True)
-    except Exception:
-        return []
+    # A API da Google impoe limite de requisicoes POR MINUTO: quando estourado
+    # devolve 429 (RESOURCE_EXHAUSTED). Sem retry, qualquer 429 transitorio fazia
+    # o dropdown da UI voltar VAZIO (nenhum modelo selecionavel) e dava a falsa
+    # impressao de "chave invalida". Fazemos algumas tentativas com backoff curto.
+    url = (f"https://generativelanguage.googleapis.com/v1beta/models"
+           f"?key={api_key}&pageSize=200")
+    for attempt in range(3):
+        try:
+            r = requests.get(url, timeout=10)
+            if r.status_code == 429:
+                time.sleep(2 * (attempt + 1))
+                continue
+            if r.status_code != 200:
+                return []
+            data = r.json()
+            out = [m["name"].replace("models/", "")
+                   for m in data.get("models", [])
+                   if "generateContent" in m.get("supportedGenerationMethods", [])]
+            return sorted(out, reverse=True)
+        except Exception:
+            time.sleep(1)
+    return []
 
 
 def fetch_openai_models(api_key):

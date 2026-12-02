@@ -84,18 +84,22 @@ LOOT_DIR = "/app/data/logs"
 CONFIG_FILE = "/app/config/ai_settings.json"
 os.makedirs(LOOT_DIR, exist_ok=True)
 
-# Modelos da Google a serem avaliados no Benchmark
+# Modelos da Google a serem avaliados no Benchmark.
+# Atualizado para IDs ATUAIS: chaves de projeto novo nao acessam mais os ids
+# antigos (gemma-3-*, e o generateContent de gemini-2.5-flash responde "no longer
+# available to new users"). Confira o catalogo vivo da sua chave em
+# /api/models/all; estes sao estaveis e abrem generateContent.
 MODELS_TO_TEST = [
-    "gemma-3-1b-it",
-    "gemma-3-4b-it",
-    "gemma-3-12b-it",
-    "gemma-3-27b-it",
     "gemma-4-26b-a4b-it",
     "gemma-4-31b-it",
     "gemini-2.5-flash-lite",
+    "gemini-3-flash-preview",
     "gemini-3.1-flash-lite-preview",
-    "gemini-2.5-flash",
-    "gemini-3-flash-preview"
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-flash-lite-latest",
+    "gemini-flash-latest",
 ]
 
 # Prefixo do id do modelo -> provedor (igual ao model_selector.PROVIDERS).
