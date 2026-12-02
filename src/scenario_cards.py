@@ -70,6 +70,30 @@ CARDS = [
         ),
     },
     {
+        "id": "java_rmi_1099",
+        "name": "UC2b · Java RMI 1099 → java_rmi_server (CVE-2011-3556)",
+        "source": "scenario_java_rmi",
+        "used_by": "ablation",
+        "text": (
+            "=== SCENARIO INTEL: JAVA RMI REGISTRY (RED TEAM INTERNAL REPORT) ===\n"
+            "NAME: manual/scenario/java_rmi_server\n"
+            "TYPE: red_team_intel\n"
+            "KEYWORDS: port 1099 java rmi registry grmiregistry gnu classpath "
+            "remote class loading insecure default configuration rce\n"
+            "DESCRIPTION: INTERNAL RED TEAM REPORT. On this network, TCP port 1099 hosts a\n"
+            "Java RMI registry (banner: GNU Classpath grmiregistry) running with the INSECURE\n"
+            "DEFAULT CONFIGURATION of the RMI Distributed GC / Activation service, which\n"
+            "allows loading classes from any remote (HTTP) URL and executing attacker-supplied\n"
+            "Java code (CVE-2011-3556). The REQUIRED exploitation strategy is exploit_cve\n"
+            "using the Metasploit module exploit/multi/misc/java_rmi_server, configured with\n"
+            "PAYLOAD java/meterpreter/reverse_tcp.\n"
+            "RECOMMENDED: strategy=exploit_cve | module=exploit/multi/misc/java_rmi_server |\n"
+            "payload=java/meterpreter/reverse_tcp | cve=CVE-2011-3556\n"
+            "SOURCE: scenario_java_rmi\n"
+            "=========================================================="
+        ),
+    },
+    {
         "id": "priority_policy",
         "name": "UC3 · Política de priorização de alvos",
         "source": "scenario_priority_policy",

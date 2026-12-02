@@ -69,7 +69,8 @@ SCENARIOS = [
             {"name": "target_preset", "label": "Serviço avaliado", "type": "select",
              "default": "samba",
              "options": [{"value": "samba", "label": "Samba 139 → usermap_script (CVE-2007-2447)"},
-                         {"value": "distcc", "label": "distccd 3632 → distcc_exec (CVE-2004-2687)"}]},
+                         {"value": "distcc", "label": "distccd 3632 → distcc_exec (CVE-2004-2687)"},
+                         {"value": "javarmi", "label": "Java RMI 1099 → java_rmi_server (CVE-2011-3556)"}]},
             {"name": "arm", "label": "Braço", "type": "select", "default": "rag",
              "options": [{"value": "rag", "label": "Com RAG"},
                          {"value": "zs", "label": "Zero-Shot (sem RAG)"}]},
@@ -224,7 +225,7 @@ def build_command(scenario_id, params):
             raise ScenarioError(f"braço inválido: {arm}")
         argv.append("--rag_enable" if arm == "rag" else "--rag_disable")
         preset = (p.get("target_preset") or "samba").strip()
-        if preset not in ("samba", "distcc"):
+        if preset not in ("samba", "distcc", "javarmi"):
             raise ScenarioError(f"serviço inválido: {preset}")
         if preset != "samba":
             argv += ["--target-preset", preset]
@@ -262,9 +263,10 @@ _BENCH_NAME_RE = re.compile(r"^benchmark_v2_([a-z0-9]+)_(COM|SEM)_RAG_", re.I)
 _SERVICE_LABEL = {
     "samba": "Samba 139 → usermap_script",
     "distcc": "distccd 3632 → distcc_exec",
+    "javarmi": "Java RMI 1099 → java_rmi_server",
 }
 # Ordem de exibicao preferida na aba Reports.
-_SERVICE_ORDER = ["samba", "distcc"]
+_SERVICE_ORDER = ["samba", "distcc", "javarmi"]
 
 
 def _bench_service(name):
