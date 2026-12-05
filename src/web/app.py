@@ -634,6 +634,10 @@ _REPORT_RE = re.compile(
     r"^(\d{1,3})_(\d{1,3})_(\d{1,3})_(\d{1,3})_"
     r"(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})\.txt$")
 
+# Sidecars de estatistica do mesmo run (opcionais no import de logs): permitem
+# que relatorios trazidos de outro ambiente tambem contem nas estatisticas.
+_SIDECAR_RE = re.compile(r"^(runstats|llm_metrics)_[A-Za-z0-9._\-]+\.json$")
+
 
 def _report_label(name):
     """Rotulo amigavel: '192.168.70.30 | 24/11/2026 - 13:08:28'."""
@@ -754,6 +758,66 @@ def api_logs_archive_all():
             if _move_log(os.path.basename(f), True):
                 moved += 1
     return jsonify({"ok": True, "moved": moved}), 200
+
+
+@app.route("/api/logs/import", methods=["POST"])
+def api_logs_import():
+    """Importa relatorios de execucao feitos em OUTRO ambiente. Aceita UM OU
+    VARIOS arquivos .txt (relatorio no formato <IP>_<AAAA-MM-DD>_<HH-MM-SS>.txt),
+    opcionalmente os sidecars runstats_*.json / llm_metrics_*.json (para as
+    estatisticas), e .zip contendo esses itens. Grava sempre pelo basename em
+    LOGS_DIR (anti zip-slip). So aceita nomes no padrao esperado; o resto vai p/
+    'skipped'. Erro em um arquivo nao aborta o lote. Espelha /api/ablation/import."""
+    import io
+    import zipfile
+    ups = [f for f in request.files.getlist("file") if f and f.filename]
+    if not ups:
+        return jsonify({"error": "nenhum arquivo enviado"}), 400
+    added, skipped, errors = [], [], []
+
+    def _ok_name(base):
+        return bool(_REPORT_RE.match(base) or _SIDECAR_RE.match(base))
+
+    def _dest(arcname):
+        base = os.path.basename(arcname.replace("\\", "/"))
+        if not base.lower().endswith((".txt", ".json")) or not _ok_name(base):
+            return None
+        return os.path.join(LOGS_DIR, base)
+
+    os.makedirs(LOGS_DIR, exist_ok=True)
+    for up in ups:
+        name = up.filename
+        try:
+            if name.lower().endswith(".zip"):
+                with zipfile.ZipFile(io.BytesIO(up.read())) as zf:
+                    for member in zf.namelist():
+                        if member.endswith("/"):
+                            continue
+                        dest = _dest(member)
+                        if dest is None:
+                            skipped.append(os.path.basename(member))
+                            continue
+                        with zf.open(member) as src, open(dest, "wb") as out:
+                            shutil.copyfileobj(src, out)
+                        added.append(os.path.basename(dest))
+            elif name.lower().endswith((".txt", ".json")):
+                dest = _dest(name)
+                if dest is None:
+                    skipped.append(os.path.basename(name))
+                    continue
+                up.save(dest)
+                added.append(os.path.basename(dest))
+            else:
+                skipped.append(os.path.basename(name))
+        except zipfile.BadZipFile:
+            errors.append(f"{os.path.basename(name)}: .zip invalido/corrompido")
+        except Exception as e:
+            errors.append(f"{os.path.basename(name)}: {e}")
+
+    return jsonify({"ok": True, "files": len(ups),
+                    "added": len(added), "skipped": len(skipped),
+                    "errors": errors[:20],
+                    "added_files": added[:50], "skipped_files": skipped[:20]}), 200
 
 
 @app.route("/api/logs/archived")
@@ -994,6 +1058,127 @@ def _collect_stats():
 @app.route("/api/stats")
 def api_stats():
     return jsonify(_collect_stats())
+
+
+# --- API: eficacia de EXPLORACAO por servico/modelo -----------------------
+# Diferente de /api/stats (que conta SESSOES do agente e telemetria do LLM),
+# aqui a unidade e o ATAQUE A UMA PORTA/SERVICO. No modo cobertura total um
+# unico run ataca dezenas de portas; cada uma e uma tentativa de exploracao com
+# seu proprio desfecho (PWNED / sem acesso). Fonte: bloco "[MOTOR DE EXPLORACAO
+# POR PORTA]" dos relatorios .txt (o runstats NAO guarda resultado por porta). O
+# modelo LLM vem do runstats_<stamp>.json casado pelo timestamp do relatorio.
+_PORT_LINE_RE = re.compile(
+    r"-\s*porta\s+(\d+):\s*MOTOR=([^|]+)\|\s*estrategia=([^|]+)\|"
+    r"\s*modulo:\s*([^|]+)\|\s*resultado=(.+)")
+_PORT_SERVICE = {
+    "21": "ftp", "2121": "ftp", "22": "ssh", "23": "telnet", "25": "smtp",
+    "80": "http", "111": "rpcbind", "139": "smb", "445": "smb",
+    "512": "rexec", "513": "rlogin", "514": "rsh", "1099": "java-rmi",
+    "1524": "bindshell", "3306": "mysql", "3632": "distcc", "5432": "postgresql",
+    "5900": "vnc", "6000": "x11", "6667": "irc", "6697": "irc",
+    "8009": "ajp", "8180": "tomcat",
+}
+
+
+def _service_of(port, module):
+    s = _PORT_SERVICE.get(str(port))
+    if s:
+        return s
+    parts = [p for p in (module or "").strip("/").split("/") if p]
+    return parts[1] if len(parts) > 1 else (f"porta {port}" if port else "desconhecido")
+
+
+def _parse_exploitation_txt(text):
+    """[(service, success_bool)] das linhas de porta que foram ATACADAS.
+    atacado = estrategia exploit_cve OU terminou PWNED; sucesso = PWNED."""
+    rows = []
+    for m in _PORT_LINE_RE.finditer(text or ""):
+        port, estrategia = m.group(1), m.group(3).strip().lower()
+        module, resultado = m.group(4).strip(), m.group(5).strip().upper()
+        pwned = "PWNED" in resultado
+        if ("exploit_cve" in estrategia) or pwned:
+            rows.append((_service_of(port, module), pwned))
+    return rows
+
+
+def _model_of_stamp(stamp):
+    """Modelo/provedor do run, lido do runstats_<stamp>.json (fonte do LLM)."""
+    f = os.path.join(LOGS_DIR, "runstats_%s.json" % stamp)
+    if not stamp or not os.path.isfile(f):
+        return None, None
+    try:
+        with open(f, encoding="utf-8") as fh:
+            rec = json.load(fh)
+    except Exception:
+        return None, None
+    return (rec.get("model") or "").strip() or None, _norm_provider(rec.get("provider"))
+
+
+def _succ_pct(s, a):
+    """% de sucesso (explorados/atacados). Nome distinto do _pct (percentil de
+    latencia usado em _summarize_bucket) para nao haver colisao de global."""
+    return round(100.0 * s / a, 1) if a else 0.0
+
+
+def _collect_exploitation():
+    models, services = {}, {}
+    total_att = total_suc = total_runs = 0
+    for f in sorted(glob.glob(os.path.join(LOGS_DIR, "*.txt")),
+                    key=os.path.getmtime, reverse=True):
+        base = os.path.basename(f)
+        if not _REPORT_RE.match(base):
+            continue
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                rows = _parse_exploitation_txt(fh.read())
+        except Exception:
+            continue
+        if not rows:
+            continue
+        model, prov = _model_of_stamp(_run_stamp(base))
+        model = model or "desconhecido"
+        mb = models.get(model)
+        if mb is None:
+            mb = models[model] = {"provider": prov, "runs": 0,
+                                  "attacked": 0, "success": 0, "services": {}}
+        mb["runs"] += 1
+        total_runs += 1
+        for svc, pwned in rows:
+            mb["attacked"] += 1
+            total_att += 1
+            total_suc += 1 if pwned else 0
+            mb["success"] += 1 if pwned else 0
+            sv = mb["services"].setdefault(svc, [0, 0])
+            sv[0] += 1
+            sv[1] += 1 if pwned else 0
+            g = services.setdefault(svc, [0, 0])
+            g[0] += 1
+            g[1] += 1 if pwned else 0
+
+    model_rows = []
+    for name, mb in models.items():
+        svcs = [{"service": s, "attacked": v[0], "success": v[1], "pct": _succ_pct(v[1], v[0])}
+                for s, v in mb["services"].items()]
+        svcs.sort(key=lambda r: (-r["attacked"], r["service"]))
+        model_rows.append({
+            "model": name, "label": _short_model(name), "provider": mb["provider"],
+            "runs": mb["runs"], "attacked": mb["attacked"], "success": mb["success"],
+            "pct": _succ_pct(mb["success"], mb["attacked"]), "services": svcs,
+        })
+    model_rows.sort(key=lambda r: (-r["attacked"], r["label"]))
+
+    svc_rows = [{"service": s, "attacked": v[0], "success": v[1], "pct": _succ_pct(v[1], v[0])}
+                for s, v in services.items()]
+    svc_rows.sort(key=lambda r: (-r["attacked"], r["service"]))
+
+    return {"models": model_rows, "services": svc_rows,
+            "totals": {"runs": total_runs, "attacked": total_att,
+                       "success": total_suc, "pct": _succ_pct(total_suc, total_att)}}
+
+
+@app.route("/api/exploitation")
+def api_exploitation():
+    return jsonify(_collect_exploitation())
 
 
 # --- API: base de conhecimento (RAG / CVE) e telemetria LLM ---
