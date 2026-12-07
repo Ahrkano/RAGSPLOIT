@@ -820,6 +820,61 @@ def api_logs_import():
                     "added_files": added[:50], "skipped_files": skipped[:20]}), 200
 
 
+def _log_export_files():
+    """[(caminho_absoluto, nome_no_zip)] de TUDO que o import de logs reconhece:
+    relatorios .txt (_REPORT_RE) + sidecars runstats_/llm_metrics_ .json
+    (_SIDECAR_RE), ativos (LOGS_DIR) e arquivados (OLD/). Os arquivados vao com
+    prefixo OLD/ so para documentar a origem; o /api/logs/import grava sempre
+    pelo basename, entao ao reimportar eles voltam como ativos e contam nas
+    estatisticas (que e o objetivo do export: levar as metricas p/ outro ambiente)."""
+    seen = set()
+    out = []
+
+    def _add(path, arcname):
+        base = os.path.basename(path)
+        if base in seen:
+            return
+        if not (_REPORT_RE.match(base) or _SIDECAR_RE.match(base)):
+            return
+        seen.add(base)
+        out.append((path, arcname))
+
+    for f in sorted(glob.glob(os.path.join(LOGS_DIR, "*.txt"))
+                    + glob.glob(os.path.join(LOGS_DIR, "runstats_*.json"))
+                    + glob.glob(os.path.join(LOGS_DIR, "llm_metrics_*.json"))):
+        _add(f, os.path.basename(f))
+    if os.path.isdir(ARCHIVE_DIR):
+        for f in sorted(glob.glob(os.path.join(ARCHIVE_DIR, "*.txt"))
+                        + glob.glob(os.path.join(ARCHIVE_DIR, "runstats_*.json"))
+                        + glob.glob(os.path.join(ARCHIVE_DIR, "llm_metrics_*.json"))):
+            _add(f, "OLD/" + os.path.basename(f))
+    return out
+
+
+@app.route("/api/logs/export")
+def api_logs_export():
+    """Baixa um .zip com TODOS os logs de execucao: relatorios .txt + os sidecars
+    runstats_/llm_metrics_ .json (ativos e arquivados). Esse pacote e aceito tal
+    qual pelo /api/logs/import em outro ambiente, que entao contabiliza esses runs
+    nas estatisticas (/api/stats) e no painel de exploracao (/api/exploitation)."""
+    import io
+    import zipfile
+    files = _log_export_files()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for abspath, arcname in files:
+            try:
+                zf.write(abspath, arcname)
+            except Exception:
+                continue
+    buf.seek(0)
+    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    fname = f"ragsploit_logs_{stamp}.zip"
+    return Response(buf.getvalue(), mimetype="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"',
+                             "X-Log-Count": str(len(files))})
+
+
 @app.route("/api/logs/archived")
 def api_logs_archived():
     out = []

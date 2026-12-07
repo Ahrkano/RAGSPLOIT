@@ -194,6 +194,9 @@
 <div class="panel">
   <h2>Logs de execucao ({{ logs|length }})</h2>
   <div style="display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 10px">
+    <button class="ghost" id="btnLogExport"
+      title="Baixa um .zip com todos os relatorios .txt + os sidecars runstats_/llm_metrics_ .json (ativos e arquivados), pronto para importar em outro ambiente e contabilizar nas estatisticas">
+      ⬇ Exportar logs (.zip)</button>
     <button class="ghost" id="btnLogImport"
       title="Envia um ou varios relatorios .txt (e, opcionalmente, os runstats_/llm_metrics_ .json ou um .zip) feitos em outro ambiente">
       ⬆ Importar logs .txt</button>
@@ -452,6 +455,10 @@ async function postJSON(url, body){
     headers: body ? {"Content-Type":"application/json"} : {},
     body: body ? JSON.stringify(body) : undefined});
 }
+$("#btnLogExport").addEventListener("click", ()=>{
+  // download direto (navegador salva o .zip; endpoint exige sessao autenticada)
+  window.location = "/api/logs/export";
+});
 $("#btnLogImport").addEventListener("click", ()=> $("#logFile").click());
 $("#logFile").addEventListener("change", async (ev)=>{
   const files = Array.from(ev.target.files || []);
