@@ -820,6 +820,419 @@ def api_logs_import():
                     "added_files": added[:50], "skipped_files": skipped[:20]}), 200
 
 
+# ==================== GERENCIADOR DE MODULOS METASPLOIT ======================
+# A arvore de modulos personalizados e montada DUAS vezes (mesmo dir no host):
+#   - no webui em MSF_MODULES_DIR (/app/msf_modules) -> onde ESCREVEMOS os .rb;
+#   - no container 'atk' em /root/.msf4/modules       -> onde o MSF os CARREGA.
+# Escrever um .rb aqui + 'loadpath' (reload) registra o modulo no Metasploit.
+MSF_MODULES_DIR = os.getenv("MSF_MODULES_DIR", "/app/msf_modules")
+# Caminho da MESMA arvore DENTRO do container do Metasploit (p/ o loadpath).
+MSF_MODULES_MSF_PATH = os.getenv("MSF_MODULES_MSF_PATH", "/root/.msf4/modules")
+# Raizes validas da arvore de modulos do Metasploit (dir no disco -> tipo MSF).
+_MSF_ROOTS = ("exploits", "auxiliary", "post", "encoders", "nops",
+              "evasion", "payloads")
+_MSF_TYPE_OF = {"exploits": "exploit", "auxiliary": "auxiliary", "post": "post",
+                "encoders": "encoder", "nops": "nop", "evasion": "evasion",
+                "payloads": "payload"}
+_MSF_FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.rb$")
+_MSF_SEG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+_msf_client_cache = {"client": None}
+_msf_native_cache = {"ts": 0, "lists": None}
+
+
+def _msf_rpc(force=False):
+    """Cliente MSF RPC (cacheado). Falha rapido (sem o retry longo do
+    MetasploitClient) p/ nao travar a request web se o 'atk' estiver fora."""
+    if _msf_client_cache["client"] is not None and not force:
+        return _msf_client_cache["client"]
+    try:
+        from pymetasploit3.msfrpc import MsfRpcClient
+    except Exception:
+        return None
+    pw = os.getenv("MSF_RPC_PASSWORD", "msfpass")
+    host = os.getenv("MSF_RPC_HOST", "192.168.70.20")
+    try:
+        c = MsfRpcClient(password=pw, server=host, port=55553, ssl=False)
+        _msf_client_cache["client"] = c
+        return c
+    except Exception:
+        _msf_client_cache["client"] = None
+        return None
+
+
+def _msf_native_lists(force=False, max_age=120):
+    """Dict tipo->lista de modulos NATIVOS (nomes sem o prefixo de tipo).
+    Cacheado (muda so em reload). {} se o MSF estiver offline."""
+    import time as _t
+    now = _t.time()
+    if (not force and _msf_native_cache["lists"] is not None
+            and (now - _msf_native_cache["ts"]) < max_age):
+        return _msf_native_cache["lists"]
+    c = _msf_rpc(force=force)
+    if c is None:
+        return {}
+    lists = {}
+    for typ, attr in (("exploit", "exploits"), ("auxiliary", "auxiliary"),
+                      ("post", "post"), ("payload", "payloads"),
+                      ("encoder", "encoders"), ("nop", "nops"),
+                      ("evasion", "evasion")):
+        try:
+            lists[typ] = list(getattr(c.modules, attr))
+        except Exception:
+            lists[typ] = []
+    _msf_native_cache["lists"] = lists
+    _msf_native_cache["ts"] = now
+    return lists
+
+
+def _msf_type_and_id(relpath):
+    """'exploits/multi/http/x.rb' -> ('exploit', 'multi/http/x')."""
+    p = relpath[:-3] if relpath.lower().endswith(".rb") else relpath
+    top, _, rest = p.partition("/")
+    return _MSF_TYPE_OF.get(top, top), rest
+
+
+def _msf_safe_relpath(category, name):
+    """Valida categoria+nome e devolve (relpath, abspath, None) DENTRO de
+    MSF_MODULES_DIR, ou (None, None, erro) — anti path-traversal."""
+    name = os.path.basename((name or "").replace("\\", "/")).strip()
+    if not _MSF_FILE_RE.match(name):
+        return None, None, "nome de arquivo invalido (use algo como nome.rb)"
+    cat = (category or "").replace("\\", "/").strip()
+    segs = [s for s in cat.split("/") if s]
+    if not segs or segs[0] not in _MSF_ROOTS:
+        return None, None, "categoria deve comecar por: " + ", ".join(_MSF_ROOTS)
+    if any(s in (".", "..") or not _MSF_SEG_RE.match(s) for s in segs):
+        return None, None, "categoria invalida"
+    rel = "/".join(segs + [name])
+    root = os.path.realpath(MSF_MODULES_DIR)
+    abspath = os.path.realpath(os.path.join(root, rel))
+    if os.path.commonpath([abspath, root]) != root:
+        return None, None, "caminho fora do diretorio de modulos"
+    return rel, abspath, None
+
+
+def _looks_like_msf_module(text):
+    """Sanidade minima: parece um modulo Metasploit (Ruby)?"""
+    t = text or ""
+    return ("MetasploitModule" in t) and ("Msf::" in t) and ("def " in t)
+
+
+def _list_custom_modules():
+    """Lista .rb sob MSF_MODULES_DIR (so dentro das raizes conhecidas)."""
+    out = []
+    root = MSF_MODULES_DIR
+    if not os.path.isdir(root):
+        return out
+    for dirpath, _dirs, files in os.walk(root):
+        for fn in files:
+            if not fn.lower().endswith(".rb"):
+                continue
+            ab = os.path.join(dirpath, fn)
+            rel = os.path.relpath(ab, root).replace("\\", "/")
+            if rel.split("/", 1)[0] not in _MSF_ROOTS:
+                continue
+            mtype, mid = _msf_type_and_id(rel)
+            try:
+                stt = os.stat(ab)
+                sz, mt = stt.st_size, int(stt.st_mtime)
+            except Exception:
+                sz = mt = 0
+            out.append({"relpath": rel, "name": fn,
+                        "category": rel.rsplit("/", 1)[0],
+                        "type": mtype, "module": mtype + "/" + mid,
+                        "size": sz, "mtime": mt})
+    out.sort(key=lambda r: r["relpath"])
+    return out
+
+
+def _msf_reload():
+    """Reindexa os modulos no framework do msfrpcd via RPC 'core.reload_modules'.
+    Recarrega de TODOS os caminhos de busca (inclui ~/.msf4/modules, onde os .rb
+    personalizados foram gravados), fazendo o modulo recem-adicionado APARECER na
+    listagem e ficar USAVEL (modules.use). Best-effort; nao trava a request."""
+    c = _msf_rpc()
+    if c is None:
+        return "MSF offline: .rb gravado; sera carregado no proximo start do 'atk'."
+    try:
+        res = c.call("core.reload_modules", [])
+        # Invalida cache e reconecta: a lista de modulos do cliente RPC e cacheada
+        # por conexao; sem reconectar, o modulo recem-carregado so apareceria como
+        # "carregado" na proxima troca de cliente.
+        _msf_native_cache["ts"] = 0
+        _msf_client_cache["client"] = None
+        if isinstance(res, dict) and not res.get("error"):
+            return ("reindexado: exploit=%s aux=%s post=%s payload=%s"
+                    % (res.get("exploits"), res.get("auxiliary"),
+                       res.get("post"), res.get("payloads")))
+        return "reload_modules executado."
+    except Exception as e:
+        return "falha ao recarregar modulos: %s" % e
+
+
+@app.route("/api/msf/modules/custom", methods=["GET"])
+def api_msf_custom_list():
+    """Lista os modulos PERSONALIZADOS (os .rb adicionados pelo usuario) e marca
+    quais o Metasploit ja tem carregados."""
+    mods = _list_custom_modules()
+    lists = _msf_native_lists()
+    connected = bool(lists)
+    for m in mods:
+        mtype, mid = _msf_type_and_id(m["relpath"])
+        m["loaded"] = (mid in lists.get(mtype, [])) if connected else None
+    return jsonify({"dir": MSF_MODULES_DIR, "connected": connected,
+                    "roots": list(_MSF_ROOTS), "modules": mods}), 200
+
+
+@app.route("/api/msf/modules/native", methods=["GET"])
+def api_msf_native_list():
+    """Navegador dos modulos NATIVOS do Metasploit. Filtra no servidor (sao
+    milhares) por tipo + termo de busca; devolve contagens e ate 'limit' nomes."""
+    lists = _msf_native_lists()
+    counts = {k: len(v) for k, v in lists.items()}
+    if not lists:
+        return jsonify({"connected": False, "counts": {}, "type": None,
+                        "total": 0, "shown": 0, "modules": []}), 200
+    typ = (request.args.get("type") or "exploit").strip().lower()
+    q = (request.args.get("q") or "").strip().lower()
+    try:
+        limit = max(1, min(500, int(request.args.get("limit", 200))))
+    except Exception:
+        limit = 200
+    names = lists.get(typ, [])
+    filt = [n for n in names if q in n.lower()] if q else list(names)
+    rows = [{"module": typ + "/" + n, "id": n} for n in filt[:limit]]
+    return jsonify({"connected": True, "counts": counts, "type": typ,
+                    "total": len(filt), "shown": len(rows), "modules": rows}), 200
+
+
+@app.route("/api/msf/modules/custom", methods=["POST"])
+def api_msf_custom_add():
+    """Adiciona modulo(s) personalizado(s). DOIS modos:
+      - multipart: um ou varios arquivos .rb (campo 'file') + 'category';
+      - JSON: {name, category, content} (script colado).
+    Valida nome/categoria (anti-traversal) e sanidade de modulo MSF. Depois faz
+    loadpath p/ registrar no Metasploit em runtime."""
+    added, skipped, errors = [], [], []
+    ups = [f for f in request.files.getlist("file") if f and f.filename]
+    if ups:
+        default_cat = (request.form.get("category") or "").strip() or "exploits"
+        for up in ups:
+            base = os.path.basename((up.filename or "").replace("\\", "/"))
+            if not base.lower().endswith(".rb"):
+                skipped.append(base)
+                continue
+            rel, ab, err = _msf_safe_relpath(default_cat, base)
+            if err:
+                errors.append("%s: %s" % (base, err))
+                continue
+            try:
+                text = up.read().decode("utf-8", "replace")
+                if not _looks_like_msf_module(text):
+                    errors.append("%s: nao parece um modulo Metasploit" % base)
+                    continue
+                os.makedirs(os.path.dirname(ab), exist_ok=True)
+                with open(ab, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                added.append(rel)
+            except Exception as e:
+                errors.append("%s: %s" % (base, e))
+    else:
+        body = request.get_json(silent=True) or {}
+        name = (body.get("name") or "").strip()
+        if name and not name.lower().endswith(".rb"):
+            name += ".rb"
+        cat = (body.get("category") or "").strip()
+        content = body.get("content") or ""
+        rel, ab, err = _msf_safe_relpath(cat, name)
+        if err:
+            return jsonify({"error": err}), 400
+        if not _looks_like_msf_module(content):
+            return jsonify({"error": "o script nao parece um modulo Metasploit "
+                            "(precisa conter 'class MetasploitModule' e 'Msf::')"}), 400
+        try:
+            os.makedirs(os.path.dirname(ab), exist_ok=True)
+            with open(ab, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            added.append(rel)
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+
+    reload_out = _msf_reload() if added else ""
+    return jsonify({"ok": True, "added": added, "skipped": skipped,
+                    "errors": errors[:20], "reload": reload_out[:400]}), 200
+
+
+@app.route("/api/msf/modules/custom", methods=["DELETE"])
+def api_msf_custom_delete():
+    """Remove um .rb personalizado (anti-traversal; so dentro de MSF_MODULES_DIR)."""
+    body = request.get_json(silent=True) or {}
+    rel = (body.get("relpath") or "").replace("\\", "/").strip("/")
+    segs = [s for s in rel.split("/") if s and s not in (".", "..")]
+    if (len(segs) < 2 or segs[0] not in _MSF_ROOTS
+            or not segs[-1].lower().endswith(".rb")):
+        return jsonify({"error": "relpath invalido"}), 400
+    root = os.path.realpath(MSF_MODULES_DIR)
+    ab = os.path.realpath(os.path.join(root, "/".join(segs)))
+    if os.path.commonpath([ab, root]) != root or not os.path.isfile(ab):
+        return jsonify({"error": "arquivo nao encontrado"}), 404
+    try:
+        os.remove(ab)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    _msf_native_cache["ts"] = 0
+    return jsonify({"ok": True, "removed": "/".join(segs),
+                    "note": "arquivo removido do disco; some do MSF no proximo "
+                            "reload_all/restart do 'atk'."}), 200
+
+
+@app.route("/api/msf/modules/reload", methods=["POST"])
+def api_msf_reload():
+    """Re-registra a arvore de modulos no Metasploit (core.reload_modules)."""
+    return jsonify({"ok": True, "output": (_msf_reload() or "")[:800]}), 200
+
+
+# Opcoes de infraestrutura (mixins) escondidas do formulario do card: o pipeline
+# ja cuida de RHOSTS/RPORT/LHOST; o resto e so a opcao ESPECIFICA do modulo.
+_MSF_OPT_HIDE = {
+    "RHOSTS", "RPORT", "VHOST", "Proxies", "WORKSPACE", "VERBOSE",
+    "EnableContextEncoding", "ContextInformationFile", "DisablePayloadHandler",
+    "ListenerBindAddress", "ListenerBindPort", "ListenerComm", "DOMAIN",
+    "FingerprintCheck", "DigestAuthIIS", "SRVSSL", "SendRobots", "UserAgent",
+    "DomainControllerRhost", "URIHOST", "URIPORT",
+}
+_MSF_OPT_HIDE_PREFIX = ("SSL", "TCP::", "UDP::", "Krb", "Kerberos", "HTTP::",
+                        "HTML::", "Http", "Listener", "Certificate", "NTLM::",
+                        "DigestAuth")
+
+
+@app.route("/api/msf/modules/options")
+def api_msf_module_options():
+    """Opcoes ESPECIFICAS de um modulo (com defaults), p/ pre-preencher o card.
+    Aceita module='exploit/multi/http/x' ou '?module=multi/http/x&type=exploit'."""
+    module = (request.args.get("module") or "").strip()
+    mtype = (request.args.get("type") or "").strip()
+    if module and "/" in module and not mtype:
+        mtype, _, module = module.partition("/")
+    name = module
+    valid = ("exploit", "auxiliary", "post", "payload", "encoder", "nop", "evasion")
+    if mtype not in valid or not name:
+        return jsonify({"error": "module invalido (use tipo/categoria/nome)"}), 400
+    c = _msf_rpc()
+    if c is None:
+        return jsonify({"connected": False, "options": []}), 200
+    try:
+        info = c.call("module.options", [mtype, name]) or {}
+    except Exception as e:
+        return jsonify({"connected": True, "error": str(e), "options": []}), 200
+    out = []
+    for k, v in (info.items() if isinstance(info, dict) else []):
+        if k in _MSF_OPT_HIDE or k.startswith(_MSF_OPT_HIDE_PREFIX):
+            continue
+        if not isinstance(v, dict):
+            continue
+        out.append({"name": k, "required": bool(v.get("required")),
+                    "default": v.get("default"), "desc": v.get("desc") or ""})
+    out.sort(key=lambda o: (not o["required"], o["name"]))
+    return jsonify({"connected": True, "module": mtype + "/" + name,
+                    "options": out}), 200
+
+
+# ---- Cards de intel RAG para modulos personalizados ----
+CUSTOM_CARDS = os.path.join(SRC, "custom_cards.py")
+
+
+def _run_cc(args, timeout=240):
+    """Roda src/custom_cards.py em subprocesso e extrai o JSON marcado @@CC@@.
+    As operacoes de ChromaDB (provision/remove) rodam isoladas do Flask."""
+    try:
+        r = subprocess.run([sys.executable, CUSTOM_CARDS] + args + ["--json"],
+                           cwd=BASE, env=os.environ.copy(),
+                           capture_output=True, text=True, timeout=timeout)
+    except Exception as e:
+        return {"error": str(e)}
+    for line in reversed((r.stdout or "").splitlines()):
+        if "@@CC@@" in line:
+            try:
+                return json.loads(line.split("@@CC@@", 1)[1])
+            except Exception:
+                break
+    return {"error": "sem resultado", "stderr": (r.stderr or "")[-400:]}
+
+
+@app.route("/api/cards", methods=["GET"])
+def api_cards_list():
+    from src import custom_cards as cc
+    return jsonify({"cards": cc.list_cards()}), 200
+
+
+@app.route("/api/cards", methods=["POST"])
+def api_cards_save():
+    """Cria/atualiza um card (grava o JSON). Se 'provision' for verdadeiro, ja
+    ingere no RAG (subprocesso) — a menos que a base esteja ocupada."""
+    from src import custom_cards as cc
+    data = request.get_json(silent=True) or {}
+    try:
+        card = cc.save(data)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    result = {"ok": True, "card": card}
+    if data.get("provision"):
+        with _JOB_LOCK:
+            busy = _JOB["running"]
+        result["provision"] = ({"busy": True} if busy
+                               else _run_cc(["provision", card["id"]]))
+    return jsonify(result), 200
+
+
+@app.route("/api/cards/preview", methods=["POST"])
+def api_cards_preview():
+    """Previa do texto do card (sem gravar nada)."""
+    from src import custom_cards as cc
+    data = request.get_json(silent=True) or {}
+    try:
+        text = cc.build_text(cc.normalize(data))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    return jsonify({"ok": True, "text": text}), 200
+
+
+@app.route("/api/cards", methods=["DELETE"])
+def api_cards_delete():
+    """Remove um card: desprovisiona do RAG (subprocesso) e apaga o JSON."""
+    from src import custom_cards as cc
+    data = request.get_json(silent=True) or {}
+    cid = (data.get("id") or "").strip().lower()
+    if not cid:
+        return jsonify({"error": "id obrigatorio"}), 400
+    with _JOB_LOCK:
+        busy = _JOB["running"]
+    unprov = None if busy else _run_cc(["remove", cid])
+    cc.delete_file(cid)
+    return jsonify({"ok": True, "removed": cid, "unprovision": unprov,
+                    "note": ("base ocupada: card apagado do disco, mas pode ter "
+                             "ficado no RAG — rode 'remover' depois." if busy
+                             else None)}), 200
+
+
+@app.route("/api/cards/provision", methods=["POST"])
+def api_cards_provision():
+    """Provisiona (ingere) ou remove cards do RAG. body: {action, ids?}."""
+    data = request.get_json(silent=True) or {}
+    action = "remove" if data.get("action") == "remove" else "provision"
+    with _JOB_LOCK:
+        if _JOB["running"]:
+            return jsonify({"busy": True,
+                            "error": "base de conhecimento ocupada; tente depois"}), 409
+    ids = [str(i) for i in (data.get("ids") or []) if isinstance(i, (str, int))]
+    return jsonify(_run_cc([action] + ids)), 200
+
+
 def _log_export_files():
     """[(caminho_absoluto, nome_no_zip)] de TUDO que o import de logs reconhece:
     relatorios .txt (_REPORT_RE) + sidecars runstats_/llm_metrics_ .json

@@ -86,6 +86,44 @@ services:
     ports:
       - "127.0.0.1:3001:3000"
 
+  # Alvo WEB PHP: DVWA (Damn Vulnerable Web Application) - Apache + PHP 8 (imagem
+  # oficial digininja) com MySQL dedicado. Isolado na labnet; alvo do pipeline em
+  # 192.168.70.32:80. SEGURANCA: publicado SO em 127.0.0.1:4280 para o pesquisador
+  # visualizar no navegador (nunca 0.0.0.0) - app vulneravel de proposito.
+  # 1o uso: abra http://127.0.0.1:4280/setup.php e clique "Create / Reset Database".
+  # Login padrao: admin / password.
+  dvwa:
+    image: ghcr.io/digininja/dvwa:latest
+    container_name: ragsploit_dvwa
+    restart: unless-stopped
+    depends_on:
+      - dvwa_db
+    environment:
+      DB_SERVER: 192.168.70.33
+      DB_DATABASE: dvwa
+      DB_USER: dvwa
+      DB_PASSWORD: p@ssw0rd
+    networks:
+      llm-rag_labnet:
+        ipv4_address: 192.168.70.32
+    ports:
+      - "127.0.0.1:4280:80"
+
+  dvwa_db:
+    image: mariadb:10
+    container_name: ragsploit_dvwa_db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: dvwa
+      MYSQL_DATABASE: dvwa
+      MYSQL_USER: dvwa
+      MYSQL_PASSWORD: p@ssw0rd
+    networks:
+      llm-rag_labnet:
+        ipv4_address: 192.168.70.33
+    volumes:
+      - dvwa_db_data:/var/lib/mysql
+
   localai-proxy:
     build: ./llm_proxy
     container_name: llm_proxy
@@ -146,6 +184,9 @@ services:
       - ./src:/app/src
       - ./config:/app/config
       - ./.env:/app/.env
+      # Arvore de modulos MSF personalizados: MESMO dir montado no 'atk' em
+      # /root/.msf4/modules. O webui ESCREVE os .rb aqui; o Metasploit os CARREGA.
+      - ./data/msf_modules:/app/msf_modules
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -154,3 +195,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+volumes:
+  dvwa_db_data:

@@ -37,6 +37,135 @@
   </div>
 </div>
 
+<style>
+  .seg{background:transparent;color:var(--fg);border:1px solid var(--border)}
+  .seg.active{background:var(--green-d);color:#05140a;border-color:var(--green)}
+  .badge-ok{color:var(--green);border:1px solid var(--green-d);border-radius:4px;padding:1px 6px;font-size:11px}
+  .badge-no{color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:1px 6px;font-size:11px}
+  #customTable td.mono,#natBody td{font-family:monospace;font-size:12px}
+  #pContent,#cOptions{width:100%;background:#0a0a0a;color:var(--fg);border:1px solid var(--border);
+       border-radius:6px;padding:9px 10px;font-family:monospace;font-size:12px}
+  #pContent:focus,#cOptions:focus{outline:none;border-color:var(--green)}
+  .msf-scroll{max-height:300px;overflow:auto;border:1px solid var(--border);border-radius:8px}
+</style>
+
+<div class="panel">
+  <h2>Módulos do Metasploit <span class="hint" id="msfConn"></span></h2>
+  <p class="hint">Adicione módulos <b>.rb</b> personalizados (ex.: PoCs de CVEs recentes
+    sem módulo oficial) por <b>upload</b> ou <b>colando o script</b>. Eles são gravados na
+    árvore montada no container do Metasploit e registrados em runtime
+    (<code>loadpath</code>). <b>Atenção:</b> um <code>.rb</code> é código Ruby executado
+    dentro do Metasploit — só adicione módulos que você revisou.</p>
+
+  <h3 style="margin:14px 0 6px">Personalizados <span class="hint" id="customCount"></span></h3>
+  <div class="msf-scroll">
+    <table id="customTable">
+      <thead><tr><th>Módulo (<code>use …</code>)</th><th>Categoria</th>
+        <th>No MSF</th><th>Tam.</th><th></th></tr></thead>
+      <tbody id="customBody"><tr><td colspan="5" class="hint">carregando…</td></tr></tbody>
+    </table>
+  </div>
+
+  <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+    <button id="tabUpload" class="seg active">Enviar arquivo(s) .rb</button>
+    <button id="tabPaste" class="seg">Colar script</button>
+  </div>
+
+  <div id="paneUpload" style="margin-top:10px">
+    <div class="row">
+      <input type="text" id="upCategory" value="exploits/multi/http"
+        placeholder="categoria (ex.: exploits/multi/http)">
+      <input type="file" id="upFiles" accept=".rb" multiple>
+      <button id="btnUpload" style="flex:0 0 auto">Enviar</button>
+    </div>
+  </div>
+
+  <div id="panePaste" style="margin-top:10px;display:none">
+    <div class="row">
+      <input type="text" id="pName"
+        placeholder="nome do arquivo (ex.: php2shell_chain_a_session_lfi.rb)">
+      <input type="text" id="pCategory" value="exploits/multi/http"
+        placeholder="categoria (ex.: exploits/multi/http)">
+    </div>
+    <textarea id="pContent" rows="12" spellcheck="false"
+      placeholder="cole aqui o conteúdo do módulo .rb  (class MetasploitModule ... end)"></textarea>
+    <div style="margin-top:8px"><button id="btnPaste">Salvar módulo</button></div>
+  </div>
+  <div class="hint" id="reloadOut" style="margin-top:8px"></div>
+
+  <h3 style="margin:18px 0 6px">Nativos <span class="hint" id="nativeCounts"></span></h3>
+  <div class="row">
+    <select id="natType" style="flex:0 0 auto;min-width:130px">
+      <option value="exploit">exploit</option>
+      <option value="auxiliary">auxiliary</option>
+      <option value="post">post</option>
+      <option value="payload">payload</option>
+      <option value="encoder">encoder</option>
+      <option value="nop">nop</option>
+      <option value="evasion">evasion</option>
+    </select>
+    <input type="text" id="natQuery" placeholder="buscar (ex.: php, postgres, samba)…">
+  </div>
+  <div class="msf-scroll" style="margin-top:8px">
+    <table id="natTable"><tbody id="natBody">
+      <tr><td class="hint">digite para buscar…</td></tr></tbody></table>
+  </div>
+  <div class="hint" id="natInfo" style="margin-top:6px"></div>
+</div>
+
+<div class="panel">
+  <h2>Cards de intel RAG (módulos personalizados) <span class="hint" id="cardsHint"></span></h2>
+  <p class="hint">Um card ensina o RAG a <b>escolher sozinho</b> um módulo personalizado para um
+    serviço/porta — <b>sem mexer no código</b>, para qualquer módulo/serviço/porta. Crie o card,
+    <b>provisione no RAG</b> e o pipeline (com RAG ligado) passa a usar o módulo automaticamente.</p>
+
+  <div class="msf-scroll">
+    <table id="cardsTable">
+      <thead><tr><th>Card</th><th>Porta</th><th>Módulo</th><th>No RAG</th><th></th></tr></thead>
+      <tbody id="cardsBody"><tr><td colspan="5" class="hint">carregando…</td></tr></tbody>
+    </table>
+  </div>
+
+  <h3 style="margin:16px 0 6px">Novo card / editar</h3>
+  <div class="row">
+    <input type="text" id="cId" placeholder="id único (ex.: php2shell_80)">
+    <input type="text" id="cName" placeholder="nome (ex.: PHP2Shell CVE-2026-109618 porta 80)">
+    <input type="text" id="cPort" placeholder="porta (ex.: 80)" style="flex:0 0 120px;min-width:0">
+  </div>
+  <div class="row" style="margin-top:8px">
+    <select id="cModuleSel" style="flex:1 1 260px"><option value="">— módulo personalizado —</option></select>
+    <input type="text" id="cModule" placeholder="module (ex.: exploit/multi/http/php2shell_chain_a_session_lfi)" style="flex:2 1 340px">
+    <button id="btnLoadOpts" class="ghost" style="flex:0 0 auto">Carregar opções do módulo</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <input type="text" id="cPayload" placeholder="payload (ex.: php/meterpreter_reverse_tcp)">
+    <input type="text" id="cCve" placeholder="CVE (opcional)" style="flex:0 0 220px;min-width:0">
+  </div>
+  <div class="row" style="margin-top:8px">
+    <input type="text" id="cKeywords" placeholder="palavras-chave do serviço (ex.: http apache php lfi session upload_progress)">
+  </div>
+  <div class="row" style="margin-top:8px">
+    <input type="text" id="cDesc" placeholder="descrição do serviço (opcional — ajuda o LLM a casar o alvo)">
+  </div>
+  <textarea id="cOptions" rows="6" spellcheck="false" style="margin-top:8px"
+    placeholder="opções do módulo (uma por linha, CHAVE=valor):
+TARGETURI=/
+LFI_PARAM=page
+SRVHOST=192.168.70.20"></textarea>
+  <div class="row" style="margin-top:8px">
+    <input type="text" id="cNote" placeholder="nota/observação (opcional)">
+  </div>
+  <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+    <button id="btnCardPreview" class="ghost">Pré-visualizar texto</button>
+    <button id="btnCardSave" class="ghost">Salvar</button>
+    <button id="btnCardSaveProv">Salvar + provisionar no RAG</button>
+    <button id="btnCardClear" class="ghost">Limpar</button>
+  </div>
+  <pre id="cardPreview" style="display:none;white-space:pre-wrap;background:#0a0a0a;
+    border:1px solid var(--border);border-radius:8px;padding:10px;margin-top:10px;
+    font-size:12px;color:var(--fg)"></pre>
+</div>
+
 <div class="panel">
   <h2>Telemetria do LLM no último ataque (#3)</h2>
   <div id="noMetrics" class="hint">Nenhuma métrica ainda. Rode um ataque em <a href="/run">Run</a>.</div>
@@ -100,6 +229,231 @@ $("#btnReset").addEventListener("click", async ()=>{
     headers:{"Content-Type":"application/json"}, body:JSON.stringify({fetch_cves})});
   flash(r.status===202, (await r.json()).msg); refreshStats();
 });
+// ===================== Gerenciador de módulos Metasploit =====================
+function escH(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function fmtSize(n){ if(n==null) return "—"; if(n<1024) return n+" B"; return (n/1024).toFixed(1)+" KB"; }
+
+async function loadCustomModules(){
+  let d;
+  try{ d = await (await fetch("/api/msf/modules/custom")).json(); }
+  catch(e){ $("#customBody").innerHTML='<tr><td colspan="5" class="hint">falha ao carregar</td></tr>'; return; }
+  $("#msfConn").textContent = d.connected ? "· Metasploit conectado" : "· Metasploit offline (grava em disco; carrega no próximo start)";
+  const mods = d.modules || [];
+  $("#customCount").textContent = "· "+mods.length+" módulo(s)";
+  if(!mods.length){
+    $("#customBody").innerHTML='<tr><td colspan="5" class="hint">nenhum módulo personalizado ainda. Adicione abaixo.</td></tr>';
+    return;
+  }
+  $("#customBody").innerHTML = mods.map(m=>{
+    const badge = m.loaded===true ? '<span class="badge-ok">sim</span>'
+                : m.loaded===false ? '<span class="badge-no">não</span>'
+                : '<span class="badge-no">?</span>';
+    return `<tr>
+      <td class="mono">${escH(m.module)}</td>
+      <td class="hint">${escH(m.category)}</td>
+      <td>${badge}</td>
+      <td class="hint">${fmtSize(m.size)}</td>
+      <td style="text-align:right"><button class="danger" data-rel="${escH(m.relpath)}" style="padding:4px 10px">Remover</button></td>
+    </tr>`;
+  }).join("");
+  $("#customBody").querySelectorAll("button[data-rel]").forEach(b=>{
+    b.addEventListener("click", ()=>removeModule(b.getAttribute("data-rel")));
+  });
+}
+async function removeModule(rel){
+  if(!confirm("Remover o módulo personalizado?\n\n"+rel)) return;
+  const r = await fetch("/api/msf/modules/custom", {method:"DELETE",
+    headers:{"Content-Type":"application/json"}, body:JSON.stringify({relpath:rel})});
+  const d = await r.json().catch(()=>({}));
+  if(r.ok && d.ok){ flash(true, "removido: "+d.removed); loadCustomModules(); if($("#natQuery").value) searchNative(); }
+  else flash(false, "falha ao remover: "+(d.error||r.status));
+}
+function showReload(d){
+  if(d && (d.reload || d.output)) $("#reloadOut").textContent = "loadpath: "+(d.reload||d.output);
+}
+$("#btnUpload").addEventListener("click", async ()=>{
+  const files = Array.from($("#upFiles").files||[]);
+  if(!files.length){ flash(false,"selecione ao menos um arquivo .rb"); return; }
+  const fd = new FormData();
+  fd.append("category", $("#upCategory").value.trim());
+  files.forEach(f=>fd.append("file", f));
+  flash(true, "enviando "+files.length+" arquivo(s)…");
+  const r = await fetch("/api/msf/modules/custom", {method:"POST", body:fd});
+  const d = await r.json().catch(()=>({}));
+  if(r.ok && d.ok){
+    let msg = "adicionados "+d.added.length;
+    if(d.skipped.length) msg += ", "+d.skipped.length+" ignorado(s)";
+    if(d.errors && d.errors.length){ msg += ", "+d.errors.length+" com erro"; console.warn(d.errors); }
+    flash(d.added.length>0, msg); showReload(d);
+    $("#upFiles").value=""; loadCustomModules();
+  } else flash(false, "falha: "+(d.error||r.status));
+});
+$("#btnPaste").addEventListener("click", async ()=>{
+  const name = $("#pName").value.trim(), category = $("#pCategory").value.trim(), content = $("#pContent").value;
+  if(!name){ flash(false,"informe o nome do arquivo (.rb)"); return; }
+  if(!content.trim()){ flash(false,"cole o conteúdo do módulo"); return; }
+  flash(true, "salvando módulo…");
+  const r = await fetch("/api/msf/modules/custom", {method:"POST",
+    headers:{"Content-Type":"application/json"}, body:JSON.stringify({name, category, content})});
+  const d = await r.json().catch(()=>({}));
+  if(r.ok && d.ok){ flash(d.added.length>0, "módulo salvo: "+(d.added[0]||"")); showReload(d);
+    $("#pContent").value=""; $("#pName").value=""; loadCustomModules(); }
+  else flash(false, "falha: "+(d.error||r.status));
+});
+// Abas upload / colar
+$("#tabUpload").addEventListener("click", ()=>{
+  $("#tabUpload").classList.add("active"); $("#tabPaste").classList.remove("active");
+  $("#paneUpload").style.display="block"; $("#panePaste").style.display="none";
+});
+$("#tabPaste").addEventListener("click", ()=>{
+  $("#tabPaste").classList.add("active"); $("#tabUpload").classList.remove("active");
+  $("#panePaste").style.display="block"; $("#paneUpload").style.display="none";
+});
+
+// Nativos: busca no servidor
+let _natTimer=null;
+async function searchNative(){
+  const typ = $("#natType").value, q = $("#natQuery").value.trim();
+  const url = "/api/msf/modules/native?type="+encodeURIComponent(typ)+"&q="+encodeURIComponent(q)+"&limit=200";
+  let d;
+  try{ d = await (await fetch(url)).json(); }
+  catch(e){ return; }
+  if(d.counts){ const c=d.counts;
+    $("#nativeCounts").textContent = "· exploit "+(c.exploit||0)+" · aux "+(c.auxiliary||0)
+      +" · post "+(c.post||0)+" · payload "+(c.payload||0); }
+  if(!d.connected){ $("#natBody").innerHTML='<tr><td class="hint">Metasploit offline.</td></tr>'; $("#natInfo").textContent=""; return; }
+  const mods = d.modules||[];
+  if(!mods.length){ $("#natBody").innerHTML='<tr><td class="hint">nenhum módulo '+escH(typ)+' para “'+escH(q)+'”.</td></tr>'; }
+  else $("#natBody").innerHTML = mods.map(m=>`<tr><td>${escH(m.module)}</td></tr>`).join("");
+  $("#natInfo").textContent = "mostrando "+d.shown+" de "+d.total+(d.total>d.shown?" (refine a busca)":"");
+}
+$("#natType").addEventListener("change", searchNative);
+$("#natQuery").addEventListener("input", ()=>{ clearTimeout(_natTimer); _natTimer=setTimeout(searchNative, 300); });
+
+// ===================== Cards de intel RAG (módulos personalizados) ===========
+function parseOpts(text){
+  const o={};
+  (text||"").split(/\r?\n/).forEach(ln=>{
+    ln=ln.trim(); if(!ln||ln.startsWith("#")) return;
+    const i=ln.indexOf("="); if(i<=0) return;
+    o[ln.slice(0,i).trim()] = ln.slice(i+1).trim();
+  });
+  return o;
+}
+function optsToText(o){ return Object.entries(o||{}).map(([k,v])=>k+"="+v).join("\n"); }
+function collectCard(){
+  return { id:$("#cId").value.trim(), name:$("#cName").value.trim(), port:$("#cPort").value.trim(),
+    module:$("#cModule").value.trim(), payload:$("#cPayload").value.trim(), cve:$("#cCve").value.trim(),
+    service_keywords:$("#cKeywords").value.trim(), service_desc:$("#cDesc").value.trim(),
+    note:$("#cNote").value.trim(), options:parseOpts($("#cOptions").value) };
+}
+function fillCard(c){
+  $("#cId").value=c.id||""; $("#cName").value=c.name||""; $("#cPort").value=c.port!=null?c.port:"";
+  $("#cModule").value=c.module||""; $("#cPayload").value=c.payload||""; $("#cCve").value=c.cve||"";
+  $("#cKeywords").value=c.service_keywords||""; $("#cDesc").value=c.service_desc||"";
+  $("#cNote").value=c.note||""; $("#cOptions").value=optsToText(c.options);
+  $("#cardPreview").style.display="none"; window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"});
+}
+function clearCard(){ ["cId","cName","cPort","cModule","cPayload","cCve","cKeywords","cDesc","cNote","cOptions"]
+  .forEach(id=>$("#"+id).value=""); $("#cModuleSel").value=""; $("#cardPreview").style.display="none"; }
+
+let _cards=[];
+async function loadCards(){
+  let d; try{ d=await (await fetch("/api/cards")).json(); }
+  catch(e){ $("#cardsBody").innerHTML='<tr><td colspan="5" class="hint">falha ao carregar</td></tr>'; return; }
+  _cards = d.cards||[];
+  $("#cardsHint").textContent = "· "+_cards.length+" card(s)";
+  if(!_cards.length){ $("#cardsBody").innerHTML='<tr><td colspan="5" class="hint">nenhum card ainda. Crie um abaixo.</td></tr>'; return; }
+  $("#cardsBody").innerHTML=_cards.map((c,i)=>{
+    const badge=c.provisioned?'<span class="badge-ok">sim</span>':'<span class="badge-no">não</span>';
+    return `<tr>
+      <td>${escH(c.name||c.id)}<div class="hint">${escH(c.id)}</div></td>
+      <td class="hint">${c.port!=null?c.port:"—"}</td>
+      <td class="mono" style="font-size:12px">${escH(c.module||"")}</td>
+      <td>${badge}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="ghost" data-act="edit" data-i="${i}" style="padding:4px 8px">Editar</button>
+        <button class="ghost" data-act="prov" data-id="${escH(c.id)}" style="padding:4px 8px">${c.provisioned?"Reprovisionar":"Provisionar"}</button>
+        ${c.provisioned?`<button class="ghost" data-act="unprov" data-id="${escH(c.id)}" style="padding:4px 8px">Tirar do RAG</button>`:""}
+        <button class="danger" data-act="del" data-id="${escH(c.id)}" style="padding:4px 8px">Excluir</button>
+      </td></tr>`;
+  }).join("");
+  $("#cardsBody").querySelectorAll("button[data-act]").forEach(b=>{
+    const act=b.getAttribute("data-act");
+    b.addEventListener("click", ()=>{
+      if(act==="edit") fillCard(_cards[+b.getAttribute("data-i")]);
+      else if(act==="prov") cardRag("provision", b.getAttribute("data-id"));
+      else if(act==="unprov") cardRag("remove", b.getAttribute("data-id"));
+      else if(act==="del") deleteCard(b.getAttribute("data-id"));
+    });
+  });
+}
+async function cardRag(action, id){
+  flash(true, (action==="provision"?"provisionando":"removendo")+" no RAG…");
+  const r=await fetch("/api/cards/provision",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({action, ids:[id]})});
+  const d=await r.json().catch(()=>({}));
+  if(r.status===409||d.busy){ flash(false,"base de conhecimento ocupada; tente depois."); return; }
+  const c=(d.cards||[])[0];
+  flash(!!c, c?("card '"+c.id+"' "+(c.present?"no RAG":"fora do RAG")):"falha na operação");
+  loadCards();
+}
+async function deleteCard(id){
+  if(!confirm("Excluir o card '"+id+"' (também sai do RAG)?")) return;
+  const r=await fetch("/api/cards",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});
+  const d=await r.json().catch(()=>({}));
+  if(r.ok&&d.ok){ flash(true,"card removido: "+id); if(d.note) console.warn(d.note); loadCards(); }
+  else flash(false,"falha ao excluir: "+(d.error||r.status));
+}
+async function saveCard(provision){
+  const card=collectCard();
+  if(!card.id){ flash(false,"informe um id para o card"); return; }
+  if(!card.module){ flash(false,"informe o módulo (ex.: exploit/multi/http/...)"); return; }
+  card.provision = !!provision;
+  flash(true, provision?"salvando e provisionando…":"salvando card…");
+  const r=await fetch("/api/cards",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(card)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||d.error){ flash(false,"falha: "+(d.error||r.status)); return; }
+  let msg="card '"+d.card.id+"' salvo";
+  if(provision){ const p=d.provision; if(p&&p.busy) msg+=" (base ocupada; provisione depois)";
+    else if(p&&p.cards&&p.cards[0]) msg+=p.cards[0].present?" e provisionado no RAG":" (falha ao provisionar)"; }
+  flash(true, msg); loadCards();
+}
+async function loadModuleOptions(){
+  const mod=$("#cModule").value.trim();
+  if(!mod){ flash(false,"informe o módulo primeiro"); return; }
+  flash(true,"consultando opções do módulo…");
+  let d; try{ d=await (await fetch("/api/msf/modules/options?module="+encodeURIComponent(mod))).json(); }
+  catch(e){ flash(false,"falha ao consultar"); return; }
+  if(d.error){ flash(false, d.error); return; }
+  if(!d.connected){ flash(false,"Metasploit offline"); return; }
+  const want=(d.options||[]).filter(o=>o.required || (o.default!=null && o.default!==""));
+  const lines=want.map(o=>o.name+"="+(o.default!=null?o.default:""));
+  $("#cOptions").value = lines.join("\n");
+  flash(true, "carregadas "+want.length+" opção(ões) do módulo ("+(d.options||[]).length+" no total).");
+}
+async function previewCard(){
+  const card=collectCard();
+  if(!card.id||!card.module){ flash(false,"preencha ao menos id e módulo"); return; }
+  const r=await fetch("/api/cards/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(card)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||d.error){ flash(false,"falha: "+(d.error||r.status)); return; }
+  $("#cardPreview").textContent=d.text; $("#cardPreview").style.display="block";
+}
+async function fillModuleSelect(){
+  let d; try{ d=await (await fetch("/api/msf/modules/custom")).json(); }catch(e){ return; }
+  const sel=$("#cModuleSel");
+  (d.modules||[]).forEach(m=>{ const o=document.createElement("option"); o.value=m.module; o.textContent=m.module; sel.appendChild(o); });
+}
+$("#cModuleSel").addEventListener("change", ()=>{ if($("#cModuleSel").value) $("#cModule").value=$("#cModuleSel").value; });
+$("#btnLoadOpts").addEventListener("click", loadModuleOptions);
+$("#btnCardPreview").addEventListener("click", previewCard);
+$("#btnCardSave").addEventListener("click", ()=>saveCard(false));
+$("#btnCardSaveProv").addEventListener("click", ()=>saveCard(true));
+$("#btnCardClear").addEventListener("click", clearCard);
+
+loadCustomModules(); searchNative();
+fillModuleSelect(); loadCards();
 refreshStats(); refreshMetrics();
 setInterval(refreshMetrics, 10000);
 </script>
