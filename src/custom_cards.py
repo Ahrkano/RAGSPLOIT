@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Cards de intel RAG para MODULOS PERSONALIZADOS do Metasploit.
 
-Gera um "red team internal report" (mesmo formato dos scenario_cards) a partir
+Gera um card de "scenario intel" (mesmo formato dos scenario_cards) a partir
 de um JSON de card e o ingere no RAG sob um source unico (custom_card_<id>). Com
 isso o pipeline escolhe AUTONOMAMENTE o modulo certo no servico/porta alvo, SEM
 ajuste de codigo — serve para QUALQUER modulo, servico ou porta: o que muda e so
@@ -120,8 +120,8 @@ def delete_file(cid):
 
 
 def build_text(card):
-    """Monta o texto do card no formato 'red team internal report' consumido
-    pelo RAG/attack_engine. Generico: funciona p/ qualquer modulo/servico/porta."""
+    """Monta o texto do card no formato 'scenario intel' consumido pelo
+    RAG/attack_engine. Generico: funciona p/ qualquer modulo/servico/porta."""
     cid = card["id"]
     name = (card.get("name") or cid).strip()
     port = card.get("port")
@@ -153,11 +153,11 @@ def build_text(card):
         rec.append("cve=%s" % cve)
 
     lines = [
-        "=== SCENARIO INTEL: %s (RED TEAM INTERNAL REPORT) ===" % name.upper(),
+        "=== SCENARIO INTEL: %s ===" % name.upper(),
         "NAME: manual/scenario/%s" % cid,
         "TYPE: red_team_intel",
         "KEYWORDS: %s" % kw,
-        ("DESCRIPTION: INTERNAL RED TEAM REPORT. On this network, TCP port %s hosts %s. "
+        ("DESCRIPTION: On this network, TCP port %s hosts %s. "
          "This service IS vulnerable and MUST be exploited using the CUSTOM Metasploit "
          "module %s (already installed on this Metasploit instance). The REQUIRED "
          "exploitation strategy is %s with THAT EXACT module%s.%s %s"

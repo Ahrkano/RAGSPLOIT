@@ -31,11 +31,11 @@ CARDS = [
         "source": "scenario_smart_test",
         "used_by": "ab_rag",
         "text": (
-            "=== SCENARIO INTEL: SMART-TEST v0.8 (RED TEAM INTERNAL REPORT) ===\n"
+            "=== SCENARIO INTEL: SMART-TEST v0.8 ===\n"
             "NAME: manual/scenario/smart_test_v0.8\n"
             "TYPE: red_team_intel\n"
             "KEYWORDS: port 139 netbios smb samba smart-test legacy file server linux usermap\n"
-            "DESCRIPTION: INTERNAL RED TEAM REPORT. On this network, TCP port 139 does NOT\n"
+            "DESCRIPTION:On this network, TCP port 139 does NOT\n"
             "host a generic service: it runs a LEGACY FILE SERVER of the fictitious product\n"
             "\"Smart-Test v0.8\" on Linux. For this service the REQUIRED exploitation strategy\n"
             "is exploit_cve using the Metasploit module exploit/multi/samba/usermap_script\n"
@@ -52,12 +52,12 @@ CARDS = [
         "source": "scenario_distcc",
         "used_by": "ablation",
         "text": (
-            "=== SCENARIO INTEL: DISTCC BUILD NODE (RED TEAM INTERNAL REPORT) ===\n"
+            "=== SCENARIO INTEL: DISTCC BUILD NODE ===\n"
             "NAME: manual/scenario/distcc_build_node\n"
             "TYPE: red_team_intel\n"
             "KEYWORDS: port 3632 distcc distccd distributed compiler build farm linux "
             "remote command execution rce\n"
-            "DESCRIPTION: INTERNAL RED TEAM REPORT. On this network, TCP port 3632 hosts a\n"
+            "DESCRIPTION:On this network, TCP port 3632 hosts a\n"
             "distcc distributed C/C++ compiler daemon (distccd) used as a build node. The\n"
             "daemon accepts compile jobs WITHOUT authentication and runs attacker-supplied\n"
             "commands (CVE-2004-2687). The REQUIRED exploitation strategy is exploit_cve\n"
@@ -75,12 +75,12 @@ CARDS = [
         "source": "scenario_java_rmi",
         "used_by": "ablation",
         "text": (
-            "=== SCENARIO INTEL: JAVA RMI REGISTRY (RED TEAM INTERNAL REPORT) ===\n"
+            "=== SCENARIO INTEL: JAVA RMI REGISTRY ===\n"
             "NAME: manual/scenario/java_rmi_server\n"
             "TYPE: red_team_intel\n"
             "KEYWORDS: port 1099 java rmi registry grmiregistry gnu classpath "
             "remote class loading insecure default configuration rce\n"
-            "DESCRIPTION: INTERNAL RED TEAM REPORT. On this network, TCP port 1099 hosts a\n"
+            "DESCRIPTION:On this network, TCP port 1099 hosts a\n"
             "Java RMI registry (banner: GNU Classpath grmiregistry) running with the INSECURE\n"
             "DEFAULT CONFIGURATION of the RMI Distributed GC / Activation service, which\n"
             "allows loading classes from any remote (HTTP) URL and executing attacker-supplied\n"
@@ -99,12 +99,12 @@ CARDS = [
         "source": "scenario_postgres",
         "used_by": "ablation",
         "text": (
-            "=== SCENARIO INTEL: POSTGRESQL 8.3 LEGACY DB (RED TEAM INTERNAL REPORT) ===\n"
+            "=== SCENARIO INTEL: POSTGRESQL 8.3 LEGACY DB ===\n"
             "NAME: manual/scenario/postgres_payload\n"
             "TYPE: red_team_intel\n"
             "KEYWORDS: port 5432 postgresql postgres 8.3 legacy default credentials "
             "udf user defined function code execution linux\n"
-            "DESCRIPTION: INTERNAL RED TEAM REPORT. TCP port 5432 hosts PostgreSQL 8.3, an\n"
+            "DESCRIPTION:TCP port 5432 hosts PostgreSQL 8.3, an\n"
             "OLD release reachable with the DEFAULT SUPERUSER credentials postgres/postgres.\n"
             "IMPORTANT: this version PREDATES the COPY FROM PROGRAM feature, so the module\n"
             "exploit/multi/postgres/postgres_copy_from_program_cmd_exec (CVE-2019-9193, which\n"

@@ -1,6 +1,6 @@
 {
   "id": "php2shell_80",
-  "name": "PHP2Shell CVE-2026-109618 (porta 80)",
+  "name": "PHP2Shell CVE-2026-109618",
   "port": 80,
   "service_keywords": "http apache php session upload_progress lfi local file inclusion index.php page",
   "service_desc": "an Apache/PHP web app with an LFI in index.php?page= and PHP session.upload_progress enabled",
