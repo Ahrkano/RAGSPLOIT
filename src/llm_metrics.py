@@ -117,7 +117,7 @@ class LLMMetrics:
         }
 
     def write_run_record(self, status=None, target=None, rag_enabled=None,
-                         attacker=None, kb_snapshot=None):
+                         attacker=None, kb_snapshot=None, proof_strength=None):
         """Grava um registro por-run (runstats_<stamp>.json) com um marcador de
         schema, unindo a telemetria do LLM ao resultado do ataque. So os runs
         com este schema entram nas estatisticas de pesquisa (por provedor)."""
@@ -133,6 +133,10 @@ class LLMMetrics:
             "attacker": attacker,
             "status": status,                       # "PWNED" | "FALHA"
             "pwned": (str(status).upper() == "PWNED"),
+            # Forca da prova do foothold manual (CANARY/TOKEN/STRONG/MEDIUM) ou None
+            # (PWNED via sessao MSF, ou FALHA). Permite filtrar FPs no artigo: um
+            # PWNED so e "forte" se proof_strength in {CANARY, TOKEN, STRONG}.
+            "proof_strength": proof_strength,
             "rag_enabled": bool(rag_enabled) if rag_enabled is not None else None,
             "kb_snapshot": kb_snapshot,            # item 8: versao do KB usada na run
             "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),

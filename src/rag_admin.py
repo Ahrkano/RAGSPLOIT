@@ -115,7 +115,7 @@ def _ingest_files(rag, files, replace=True):
                 rag.vectordb._collection.delete(where={"source": src})
             except Exception:
                 pass
-        rag.ingest_data([content], [{"source": src}])
+        rag.ingest_data([content], [{"source": src}], force=True)
         total += 1
     return total
 

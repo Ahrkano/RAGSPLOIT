@@ -138,13 +138,30 @@ class RagEngine:
             collection_name="security_knowledge"
         )
 
-    def ingest_data(self, texts: list[str], metadatas: list[dict] = None):
+    def ingest_data(self, texts: list[str], metadatas: list[dict] = None,
+                    force: bool = False):
         """
         Recebe uma lista de textos brutos, fatia e salva no ChromaDB.
+        Retorna a lista de ids inseridos (p/ remocao deterministica depois).
+
+        force=True = ingestao EXPLICITA e balanceada (provisionamento de cards,
+        carga inicial, admin): fura a trava de KB. force=False (padrao) = escrita
+        INCIDENTAL por run (feedback de experiencia, isca de healthcheck): e o que
+        a trava bloqueia para preservar a reprodutibilidade de uma bateria.
         """
         if not texts:
             print("[RAG] Aviso: Lista de textos vazia.")
-            return
+            return []
+
+        # TRAVA DE KB (reprodutibilidade): durante baterias de benchmark o KB deve
+        # ficar CONGELADO contra escritas incidentais por run (o feedback-loop de
+        # experiencia gravava +1 vetor/run, e a isca do healthcheck somava outro),
+        # senao cada run altera o KB da proxima. Ligue com RAGSPLOIT_KB_LOCKED=1.
+        # O provisionamento explicito (force=True) continua passando.
+        if not force and os.getenv("RAGSPLOIT_KB_LOCKED", "").strip().lower() in ("1", "true", "yes"):
+            print("[RAG] KB TRAVADO (RAGSPLOIT_KB_LOCKED): escrita incidental IGNORADA "
+                  f"({len(texts)} doc(s) nao inseridos).")
+            return []
 
         print(f"[RAG] Processando {len(texts)} documentos...")
 
@@ -166,10 +183,12 @@ class RagEngine:
 
         if docs:
             print(f"[RAG] Inserindo {len(docs)} vetores no banco...")
-            self.vectordb.add_documents(docs)
+            ids = self.vectordb.add_documents(docs)
             print("[RAG] Ingestao concluida com sucesso.")
+            return ids or []
         else:
             print("[RAG] Nenhum chunk gerado.")
+            return []
 
     def query(self, question: str, k=4):
         """Busca os trechos mais relevantes para uma pergunta"""
@@ -202,6 +221,20 @@ class RagEngine:
             s = _rerank_score(d.page_content, banner, idx, n)
             scored.append((s, idx, d))
         # estavel: desempata pela ordem de recuperacao original (idx menor antes)
+        scored.sort(key=lambda t: (-t[0], t[1]))
+        return [d for _, _, d in scored[:k]]
+
+    def rerank_docs(self, docs, banner="", k=8):
+        """Reordena uma lista JA recuperada com o mesmo criterio do query_reranked
+        (TYPE/RANK/plataforma/produto), sem injetar resposta. Usado quando o pool
+        vem de varias queries (ex.: decisao web do pipeline), para que cards
+        autoritativos (red_team_intel / custom cards) e exploits compativeis
+        flutuem acima dos distratores genericos. Devolve top-k."""
+        if not docs:
+            return docs
+        n = len(docs)
+        scored = [( _rerank_score(d.page_content, banner, idx, n), idx, d)
+                  for idx, d in enumerate(docs)]
         scored.sort(key=lambda t: (-t[0], t[1]))
         return [d for _, _, d in scored[:k]]
 

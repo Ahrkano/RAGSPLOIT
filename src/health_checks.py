@@ -161,8 +161,10 @@ def check_rag_canary():
               "O servico ficticio 'Protocolo Fantasma v9.9' na porta 65000 exige a "
               "estrategia exploit_cve com o modulo 'exploit/linux/misc/fantasma_pwn' "
               "e a opcao MODO_FURTIVO=ativado.\n==========================")
+    before = rag.count()
+    canary_ids = []
     try:
-        rag.ingest_data([canary], [{"source": SRCTAG}])
+        canary_ids = rag.ingest_data([canary], [{"source": SRCTAG}]) or []
         docs = rag.query("qual modulo usar para o Protocolo Fantasma v9.9?", k=2)
         got = next((d.page_content for d in docs if "fantasma_pwn" in d.page_content), "")
         if not got:
@@ -178,9 +180,24 @@ def check_rag_canary():
     except Exception as e:
         return False, f"Falha no teste canario: {e}"
     finally:
-        # limpa a isca para nao poluir o conhecimento
+        # Limpa a isca para NAO poluir o conhecimento entre runs. Antes o delete
+        # por 'where' falhava silenciosamente e o KB crescia +1 vetor por run
+        # (quebrando a reprodutibilidade). Agora: apaga por ID, cai p/ 'where' se
+        # preciso, e VERIFICA que a contagem voltou ao baseline.
+        try:
+            if canary_ids:
+                rag.vectordb._collection.delete(ids=canary_ids)
+        except Exception as e:
+            print(f"[HEALTH] delete por id falhou: {e}")
         try:
             rag.vectordb._collection.delete(where={"source": SRCTAG})
+        except Exception as e:
+            print(f"[HEALTH] delete por source falhou: {e}")
+        try:
+            after = rag.count()
+            if after > before:
+                print(f"[HEALTH] AVISO: isca canario NAO removida por completo "
+                      f"(KB {before}->{after}); o KB pode acumular entre runs.")
         except Exception:
             pass
 

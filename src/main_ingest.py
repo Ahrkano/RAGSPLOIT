@@ -32,7 +32,7 @@ def main():
     # 3. Envia para o RAG
     if texts:
         rag = RagEngine()
-        rag.ingest_data(texts, metadatas)
+        rag.ingest_data(texts, metadatas, force=True)
 
         print("[*] Forcando a sincronizacao (Flush) do SQLite no disco...")
 

@@ -184,7 +184,7 @@ def provision(ids=None):
             rag.vectordb._collection.delete(where={"source": c["source"]})  # evita duplicar
         except Exception:
             pass
-        rag.ingest_data([c["text"]], [{"source": c["source"]}])
+        rag.ingest_data([c["text"]], [{"source": c["source"]}], force=True)
         done.append({"id": c["id"], "action": "provisioned", "present": _count(rag, c["source"]) > 0})
     return done
 
