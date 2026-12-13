@@ -18,6 +18,6 @@
     "SRVPORT": "8080",
     "TARGETURI": "/"
   },
-  "provisioned": false,
+  "provisioned": true,
   "updated": "2026-12-13T18:06:19"
 }
